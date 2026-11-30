@@ -608,6 +608,12 @@ html.mobile .ctab{padding-top:5px;padding-bottom:5px}
   </div>
 
   <!-- Police -->
+  <!-- Confiance : changement de clé d'un contact, empreintes, vérification -->
+  <div class="win dialog" id="wTrust" hidden style="width:420px">
+    <div class="titlebar"><span class="ttext" id="trTitle">Sécurité</span><div class="tbtns"><button class="tb close" title="Fermer"></button></div></div>
+    <div class="wbody"><div class="dlg"><div id="trBody" style="grid-column:1/-1;line-height:1.45"></div><div class="dlgbtns" id="trBtns"></div></div></div>
+  </div>
+
   <div class="win dialog" id="wFont" hidden>
     <div class="titlebar"><span class="ttext">Changer la police</span><div class="tbtns"><button class="tb close" title="Fermer"></button></div></div>
     <div class="wbody">
@@ -1068,7 +1074,7 @@ function playWink(w, container){
 }
 
 /* Version réelle : celle de l'exe (tauri.conf.json), lue au démarrage */
-let APP_VERSION = '0.4.7';
+let APP_VERSION = '0.4.8';
 try { window.__TAURI_INTERNALS__?.invoke('plugin:app|version').then(v => { if (v) APP_VERSION = v; }).catch(() => {}); } catch {}
 /* ======================= Données ======================= */
 const me = {name:'Toi (H) ~ retour en 2006 ~', msg:'Ploc is back !!! :D bisou', status:'online',
@@ -1411,17 +1417,37 @@ onChat('click', '[data-fp]', (e, el) => {
 async function renewSession(peer){
   const c = byId(peer);
   try {
+    await sendControl(peer, '', 'renew');
     await e2e('reset', {peer});
-    net.frame(peer, {t:'r', why:'renew'});
   } catch (err) { return toast('Renouvellement impossible : ' + esc(err.message || String(err)), null); }
   add(peer, {kind:'sys', cls:'info', text:`🔄 Tu as renouvelé la connexion sécurisée avec ${c ? c.name : peer}. Le prochain message ouvrira une session toute neuve.`});
 }
+/* Fenêtre « Sécurité » : un texte et des boutons ; chaque bouton ferme la fenêtre puis agit */
+function trustDialog(title, html, buttons){
+  const w = $('#wTrust');
+  $('#trTitle').textContent = title; $('#trBody').innerHTML = html;
+  const box = $('#trBtns'); box.innerHTML = '';
+  for (const b of buttons){
+    const el = document.createElement('button'); el.className = 'xpbtn'; el.textContent = b.label;
+    el.onclick = () => { hideWin(w); if (b.fn) b.fn(); };
+    box.appendChild(el);
+  }
+  showWin(w);
+}
 async function showFingerprints(id){
   const c = byId(id);
-  try {
-    const f = await e2e('fingerprints', {peer:id});
-    toast(`🔒 <b>Conversation chiffrée de bout en bout</b><br>Ton empreinte :<br><code>${esc(f.mine)}</code><br>Celle de ${render(c.name)} :<br><code>${f.peer ? esc(f.peer) : 'pas encore connue (écrivez-vous une première fois)'}</code><br>Comparez-les ensemble : si elles correspondent des deux côtés, personne ne peut lire vos messages.`, null, null, 20000);
-  } catch (err) { toast(esc(err.message || String(err)), null); }
+  let f, st;
+  try { f = await e2e('fingerprints', {peer:id}); st = await e2e('peer_status', {peer:id}); }
+  catch (err) { return toast(esc(err.message || String(err)), null); }
+  if (st.pending) return keyChangePrompt(id);
+  const btns = [];
+  if (st.peer) btns.push(st.verified
+    ? {label:'Ne plus marquer comme vérifiée', fn:() => e2e('set_verified', {peer:id, verified:false}).catch(() => {})}
+    : {label:'Empreintes comparées : marquer comme vérifiée', fn:async () => {
+        try { await e2e('set_verified', {peer:id, verified:true}); add(id, {kind:'sys', cls:'info', text:`✅ Tu as vérifié l'empreinte de ${c.name}.`}); } catch {}
+      }});
+  btns.push({label:'Fermer'});
+  trustDialog('🔒 Empreintes de sécurité', `<b>Conversation chiffrée de bout en bout.</b><br><br>Ton empreinte :<br><code>${esc(f.mine)}</code><br><br>Celle de ${render(c.name)}${st.verified ? ' <b>✅ vérifiée</b>' : ''} :<br><code>${st.peer ? esc(st.peer) : 'pas encore connue (écrivez-vous une première fois)'}</code><br><br>Comparez-les de vive voix ou par téléphone : si elles correspondent des deux côtés, personne ne peut lire vos messages.`, btns);
 }
 onChat('click', '#tabList', e => {
   const d = e.target.closest('[data-pick]'); if (!d) return;
@@ -2155,7 +2181,7 @@ const net = {
       return;
     }
     this.chain = this.chain.then(() => this.sendSecure(to, p, typing)).catch(e => {
-      if (!typing) add(to, {kind:'sys', cls:'info', text:'Message non envoyé : ' + e.message});
+      if (!typing && !e.quiet) add(to, {kind:'sys', cls:'info', text:'Message non envoyé : ' + e.message});
     });
   },
   chain: Promise.resolve(),
@@ -2171,12 +2197,15 @@ const net = {
     if (!(await e2e('has_session', {peer:to}))){
       if (typing) return;
       const {key_package} = await this.api('POST', `/api/keypackages/${encodeURIComponent(to)}/claim`);
-      const s = await e2e('start', {peer:to, key_package});
-      if (s.key_changed) keyChanged(to);
+      let s;
+      try { s = await e2e('start', {peer:to, key_package}); }
+      catch (err) { throw keyBlocked(to, err); }
       try { this.frame(to, {t:'w', d:s.welcome}); }
       catch (err) { await e2e('reset', {peer:to}); throw err; }   // Welcome pas parti : session inutilisable
     }
-    const {data} = await e2e('encrypt', {peer:to, plaintext:JSON.stringify(p)});
+    let data;
+    try { ({data} = await e2e('encrypt', {peer:to, plaintext:JSON.stringify(p)})); }
+    catch (err) { if (typing) return; throw keyBlocked(to, err); }
     this.frame(to, {t:'m', d:data}, {ephemeral:typing, track:!typing});
   },
   /* Réception : une seule file, dans l'ordre d'arrivée */
@@ -2252,9 +2281,53 @@ async function e2eLogin(){
     await e2eReplenish(true);
   } catch (err) { toast('Chiffrement : ' + esc(err.message || String(err)), null); }
 }
-function keyChanged(peer){
-  const c = byId(peer);
-  add(peer, {kind:'sys', cls:'info', text:`⚠️ La clé de sécurité de ${c ? c.name : peer} a changé. C'est normal s'il ou elle a changé d'ordinateur ou réinstallé Ploc. Sinon, comparez vos empreintes (clic sur 🔒 en haut de la conversation).`});
+/* ---- Confiance (audit F02) : une nouvelle clé n'est jamais utilisée sans ton accord ---- */
+const isKeyChanged = err => String(err && err.message || err).includes('key_changed');
+/* Erreur d'envoi due à une clé non approuvée : fenêtre de vérification, et message clair */
+function keyBlocked(peer, err){
+  if (!isKeyChanged(err)) return err;
+  keyChangePrompt(peer);
+  return new Error("la clé de sécurité de ce contact a changé. Vérifie-la d'abord (fenêtre « Nouvelle clé »).");
+}
+const keyWarned = {};
+async function keyChangePrompt(peer){
+  const c = byId(peer); if (!c) return;
+  let st; try { st = await e2e('peer_status', {peer}); } catch { return; }
+  if (!st.pending) return;
+  if (keyWarned[peer] !== st.pending){
+    keyWarned[peer] = st.pending;
+    add(peer, {kind:'sys', cls:'info', text:`⚠️ ${c.name} présente une nouvelle clé de sécurité. Rien ne lui est envoyé tant que tu ne l'as pas vérifiée.`});
+    sound('msg');
+  }
+  trustDialog('⚠️ Nouvelle clé de sécurité', `La clé de sécurité de <b>${render(c.name)}</b> a changé.<br><br>C'est normal s'il ou elle a <b>réinstallé Ploc</b>, changé d'ordinateur ou de téléphone, ou généré une nouvelle empreinte. Sinon, quelqu'un essaie peut-être de se faire passer pour lui ou elle.<br><br>Ancienne empreinte :<br><code>${esc(st.peer || '?')}</code><br>Nouvelle empreinte :<br><code>${esc(st.pending)}</code><br><br>Demande-lui <b>de vive voix ou par téléphone</b> de te lire son empreinte (Fichier › Mon compte). <b>Tant que tu n'as pas accepté, aucun message ne lui est envoyé.</b>`, [
+    {label:"J'ai vérifié : accepter", fn:async () => {
+      try { await e2e('approve_key', {peer}); keyWarned[peer] = null; add(peer, {kind:'sys', cls:'info', text:`✅ Nouvelle clé de ${c.name} acceptée. La conversation sécurisée repart sur cette clé.`}); }
+      catch (err) { toast(esc(err.message || String(err)), null); }
+    }},
+    {label:'Refuser', fn:async () => {
+      try { await e2e('reject_key', {peer}); } catch {}
+      keyWarned[peer] = null;
+      add(peer, {kind:'sys', cls:'info', text:`🚫 Tu as refusé la nouvelle clé de ${c.name}. Seule l'ancienne reste acceptée.`});
+    }},
+    {label:'Plus tard'}
+  ]);
+}
+/* Message de contrôle signé (audit F05) : « oublie ce groupe » / « je renouvelle » / « nouvelle empreinte » */
+async function sendControl(peer, group = '', why = ''){
+  const c = await e2e('control_sign', {peer, group, why});
+  net.frame(peer, {t:'r', ...(group ? {g:group} : {}), ...(why ? {why} : {}), ts:c.ts, n:c.n, s:c.s});
+}
+/* Contrôle impossible à vérifier avec la clé approuvée : le contact a peut-être changé de clé. On le
+   vérifie via l'annuaire (une fois par minute au plus), sans jamais rien réinitialiser. */
+const lastProbe = {};
+async function probeKey(peer){
+  if (Date.now() - (lastProbe[peer] || 0) < 60000) return;
+  lastProbe[peer] = Date.now();
+  try {
+    const {key_package} = await net.api('POST', `/api/keypackages/${encodeURIComponent(peer)}/claim`);
+    const r = await e2e('check_key_package', {peer, key_package});
+    if (r.key_changed) keyChangePrompt(peer);
+  } catch {}
 }
 const lastResync = {};
 /* Demande à l'expéditeur d'oublier le groupe illisible (précisément celui-là, s'il est connu), une fois
@@ -2265,7 +2338,7 @@ function askResync(peer, why, group){
   lastResync[key] = Date.now();
   const c = byId(peer);
   add(peer, {kind:'sys', cls:'info', text:`🔒 Un message de ${c ? c.name : peer} n'a pas pu être déchiffré (${why}). La connexion sécurisée est relancée : les prochains messages passeront.`});
-  try { net.frame(peer, group ? {t:'r', g:group} : {t:'r'}); } catch {}
+  sendControl(peer, group || '').catch(() => {});
 }
 async function receiveSecure(v){
   if (!byId(v.from) || isBlocked(v.from)) return;
@@ -2274,9 +2347,17 @@ async function receiveSecure(v){
   if (!env || env.v !== 2 || !['w', 'm', 'r'].includes(env.t)) return;
   if (!e2eAvailable()) return;
   if (env.t === 'r'){
-    // L'autre ne peut pas lire un de nos groupes (nouvel appareil…) : on oublie celui-là seulement s'il
-    // est désigné (on bascule alors sur un groupe valide, ou on en recrée un), sinon toute la session
-    if (typeof env.g === 'string' && /^[0-9a-f]{2,128}$/.test(env.g)) await e2e('reset_group', {peer:v.from, group:env.g});
+    // Demande de réinitialisation : suivie seulement si elle est signée par la clé approuvée de ce
+    // contact, pour nous, récente et jamais vue (sinon : peut-être une nouvelle clé, on vérifie)
+    const g = typeof env.g === 'string' && /^[0-9a-f]{2,128}$/.test(env.g) ? env.g : '';
+    const why = env.why === 'renew' || env.why === 'newkey' ? env.why : '';
+    let ok = false;
+    try { ok = typeof env.s === 'string' && typeof env.n === 'string' && Number.isInteger(env.ts)
+      && await e2e('control_verify', {peer:v.from, group:g, why, ts:env.ts, n:env.n, s:env.s}); } catch {}
+    if (!ok) return probeKey(v.from);
+    // L'autre ne peut pas lire un de nos groupes : on oublie celui-là seulement s'il est désigné
+    // (on bascule alors sur un groupe valide, ou on en recrée un), sinon toute la session
+    if (g) await e2e('reset_group', {peer:v.from, group:g});
     else await e2e('reset', {peer:v.from});
     const who = byId(v.from) ? byId(v.from).name : v.from;
     if (env.why === 'renew') add(v.from, {kind:'sys', cls:'info', text:`🔄 ${who} a renouvelé la connexion sécurisée. Le prochain message ouvrira une session toute neuve.`});
@@ -2289,9 +2370,14 @@ async function receiveSecure(v){
   let r;
   try { r = await e2e('receive', {peer:v.from, t:env.t, data:String(env.d || '')}); }
   catch (err) { console.warn('message refusé', err); return; }
-  if (r.kind === 'joined'){ if (r.key_changed) keyChanged(v.from); return; }
+  if (r.kind === 'key_changed') return keyChangePrompt(v.from);
+  if (r.kind === 'joined') return;
   if (r.kind === 'unknown_session') return askResync(v.from, 'session inconnue de cet appareil', r.group || null);
-  if (r.kind === 'unreadable') return askResync(v.from, 'message trop ancien ou déjà reçu');
+  // Erreur isolée (message trop ancien, rejoué…) : on le signale, sans rien réinitialiser
+  if (r.kind === 'unreadable'){
+    const c = byId(v.from);
+    return add(v.from, {kind:'sys', cls:'info', text:`🔒 Un message de ${c ? c.name : v.from} n'a pas pu être déchiffré (trop ancien ou déjà reçu).`});
+  }
   if (r.kind !== 'message') return;
   let p; try { p = JSON.parse(r.plaintext); } catch { return; }
   if (p && typeof p === 'object') handlePayload(v, p);
@@ -2798,7 +2884,7 @@ $('#acRotate').onclick = async () => {
   me.fingerprint = r.fingerprint; $('#acFp').textContent = r.fingerprint;
   // Tous les contacts sont prévenus (ceux hors ligne le seront à leur retour)
   for (const c of contacts) if (!c.blocked){
-    try { net.frame(c.id, {t:'r', why:'newkey'}); } catch {}
+    sendControl(c.id, '', 'newkey').catch(() => {});
     if (convs[c.id]) add(c.id, {kind:'sys', cls:'info', text:`🔑 Tu as généré une nouvelle empreinte de sécurité. Recomparez vos empreintes avec ${c.name} (🔒).`});
   }
   acMsg('✓ Nouvelle empreinte générée : ' + r.fingerprint, true);
