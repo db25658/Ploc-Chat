@@ -1,0 +1,34 @@
+# Route Traefik vers le serveur Papote.
+# À copier dans /srv/traefik/dynamic/papote.yml (conteneur Traefik) :
+# Traefik la charge tout seul (providers.file.watch=true).
+# Les WebSocket (/ws) passent sans réglage particulier.
+# Remplace papote.example.org et IP_PRIVEE_DU_CONTENEUR par tes valeurs.
+# Limites : 20 req/s par IP (rafale 60), 30 requêtes simultanées par IP. Le serveur a en plus ses
+# propres limites (inscriptions, connexions) : ceci protège surtout le CPU des rafales.
+http:
+  routers:
+    papote:
+      rule: "Host(`papote.example.org`)"
+      entryPoints:
+        - websecure
+      service: papote-service
+      middlewares:
+        - papote-ratelimit
+        - papote-inflight
+      tls:
+        certResolver: letsencrypt
+
+  middlewares:
+    papote-ratelimit:
+      rateLimit:
+        average: 20
+        burst: 60
+    papote-inflight:
+      inFlightReq:
+        amount: 30
+
+  services:
+    papote-service:
+      loadBalancer:
+        servers:
+          - url: "http://IP_PRIVEE_DU_CONTENEUR:8787"

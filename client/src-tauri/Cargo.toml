@@ -1,0 +1,23 @@
+[package]
+name = "papote"
+version = "0.4.0"
+description = "Ploc : la messagerie de 2006, refaite pour aujourd'hui"
+license = "AGPL-3.0-or-later"
+edition = "2021"
+
+[lib]
+# Le nom finit par _lib pour éviter un conflit avec l'exécutable sous Windows
+name = "papote_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Chiffrement de bout en bout (MLS) : tout se passe ici, côté Rust ; les clés ne vont jamais dans l'interface web
+papote-e2e = { path = "../../crypto" }
+# Mises à jour automatiques, vérifiées par signature (clé publique injectée par la compilation GitHub)
+tauri-plugin-updater = "2.14"

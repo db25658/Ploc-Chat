@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tuto Ploc : c'est quoi, et comment rester prudent</title>
+<style>
+  :root{--bg:#ece9d8;--card:#fff;--ink:#1b1b1b;--muted:#555;--accent:#0b3fa8;--line:#c5c2b2;--warn-bg:#fff6d6;--warn-line:#e0c34d;--danger-bg:#fff0ee;--danger-line:#e99a8a;--ok-bg:#eef8e8;--ok-line:#9fcf86;--tb1:#3a8cf3;--tb2:#0a58d8}
+  :root[data-dark]{--bg:#1b1e25;--card:#23262e;--ink:#e4e6eb;--muted:#a4abb8;--accent:#8fb4ff;--line:#3c4456;--warn-bg:#2e2a1c;--warn-line:#57502f;--danger-bg:#3a1f1c;--danger-line:#7a3b33;--ok-bg:#1f2e1c;--ok-line:#3f6a35}
+  :root[data-os="seven"]{--tb1:#6aa6e0;--tb2:#2b6cb5}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.55 Tahoma,"Segoe UI",Verdana,sans-serif}
+  :root[data-os="seven"] body{font-family:"Segoe UI",Tahoma,sans-serif}
+  header{position:sticky;top:0;z-index:2;background:linear-gradient(180deg,var(--tb1),var(--tb2));color:#fff;padding:10px 16px;display:flex;align-items:center;gap:10px;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+  header h1{margin:0;font:bold 16px "Trebuchet MS",Tahoma,sans-serif;text-shadow:1px 1px rgba(0,0,0,.35)}
+  nav{display:flex;gap:4px;flex-wrap:wrap;padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:42px;z-index:1}
+  nav a{color:var(--accent);text-decoration:none;padding:3px 8px;border:1px solid transparent;border-radius:3px;font-size:12px}
+  nav a:hover{border-color:var(--line)}
+  main{max-width:760px;margin:0 auto;padding:14px 16px 40px}
+  section{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:14px 18px;margin:0 0 14px;scroll-margin-top:90px}
+  h2{margin:0 0 8px;font:bold 15px "Trebuchet MS",Tahoma,sans-serif;color:var(--accent)}
+  h3{margin:12px 0 4px;font-size:13px}
+  p{margin:0 0 8px} ul{margin:4px 0 8px;padding-left:20px} li{margin:3px 0}
+  .box{border:1px solid;border-radius:5px;padding:9px 12px;margin:8px 0}
+  .warn{background:var(--warn-bg);border-color:var(--warn-line)}
+  .danger{background:var(--danger-bg);border-color:var(--danger-line)}
+  .ok{background:var(--ok-bg);border-color:var(--ok-line)}
+  table{border-collapse:collapse;width:100%;font-size:12px;margin:6px 0}
+  th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
+  th{background:rgba(127,127,127,.08)}
+  kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 4px;font:11px Consolas,monospace}
+  .big{font-size:15px}
+  footer{text-align:center;color:var(--muted);font-size:11px;padding:10px}
+</style>
+</head>
+<body>
+<header><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3H20Q23 3 23 6V14Q23 17 20 17H11L6 21.5V17H4Q1 17 1 14V6Q1 3 4 3Z" fill="#ffb347" stroke="rgba(0,0,0,.4)"/><circle cx="8.5" cy="9.6" r="1.5" fill="#222"/><circle cx="15.5" cy="9.6" r="1.5" fill="#222"/><path d="M8.3 12.6Q12 15.4 15.7 12.6" fill="none" stroke="#222" stroke-width="1.4" stroke-linecap="round"/></svg><h1>Tuto Ploc</h1></header>
+<nav>
+  <a href="#quoi">C'est quoi ?</a><a href="#ambition">L'ambition</a><a href="#usage">S'en servir</a>
+  <a href="#securite">La sécurité</a><a href="#prudence">⚠️ Prudence</a><a href="#limites">Les limites</a>
+</nav>
+<main>
+
+<section id="quoi">
+  <h2>C'est quoi, Ploc ?</h2>
+  <p class="big">Une messagerie instantanée comme dans les années 2000 : <b>Ploc</b>, <b>clins d'œil</b>, émoticônes perso, pseudos à rallonge, thèmes Windows XP et 7.</p>
+  <p>Mais construite avec les techniques d'aujourd'hui : tes conversations sont <b>chiffrées de bout en bout</b>, et tu n'as besoin ni d'email ni de numéro de téléphone pour t'inscrire.</p>
+  <p>Ploc est un <b>logiciel libre</b> (licence AGPL-3.0) et n'est affilié à aucune entreprise. Illustrations, animations et sons : créations originales du projet.</p>
+</section>
+
+<section id="ambition">
+  <h2>L'ambition</h2>
+  <ul>
+    <li><b>Le fun d'avant</b> : une messagerie qui a de la personnalité, où l'on se fait des Plocs, où l'on change de pseudo dix fois par jour.</li>
+    <li><b>La vie privée d'aujourd'hui</b> : personne, pas même le serveur de Ploc, ne peut lire ce que tu écris.</li>
+    <li><b>Le moins de données possible</b> : pas de publicité, pas de revente, pas de profilage. Ce qu'on ne collecte pas ne peut pas fuiter.</li>
+    <li><b>Transparent</b> : le code est ouvert, chacun peut vérifier ce qu'il fait.</li>
+    <li><b>Léger</b> : une petite appli Windows qui ne mange pas toute ta mémoire. Android et iOS viendront plus tard.</li>
+  </ul>
+</section>
+
+<section id="usage">
+  <h2>S'en servir</h2>
+  <h3>Ajouter quelqu'un</h3>
+  <p>Chaque compte a un <b>identifiant</b> (celui choisi à l'inscription, il ne change jamais) et un <b>pseudo</b> (que tu changes quand tu veux). Ton identifiant est affiché sous ton message perso : clique dessus pour le copier et l'envoyer à un ami. Lui le tape dans sa barre de recherche, puis clique sur <b>+</b>. Tu acceptes l'invitation, et c'est parti.</p>
+  <h3>Discuter</h3>
+  <ul>
+    <li>Double-clic sur un contact pour ouvrir une conversation.</li>
+    <li><b>Ploc</b> : la fenêtre de ton ami tremble. Avec modération 😉</li>
+    <li><b>Clins d'œil</b> : des animations en grand.</li>
+    <li><b>Détacher</b> : chaque conversation dans sa propre fenêtre, que tu poses où tu veux.</li>
+    <li><b>Outils</b> : thèmes Windows XP / 7, mode sombre, bureau rétro, police de tes messages.</li>
+    <li><b>📝 Mes notes</b> (en tête de ta liste) : une conversation avec toi-même pour garder des notes. Elles restent sur cet appareil, rien ne part sur le serveur.</li>
+  </ul>
+  <h3>Ton compte</h3>
+  <ul>
+    <li><b>Phrase de récupération</b> (12 mots, donnée à l'inscription) : c'est la clé de secours de ton compte. Note-la sur papier et range-la. Sans elle, un mot de passe oublié = un compte perdu.</li>
+    <li><b>Fichier › Mon compte et sécurité</b> : double authentification, déconnexion de tous tes appareils, suppression du compte.</li>
+    <li>Les mises à jour arrivent toutes seules : Ploc te prévient quand une nouvelle version est prête.</li>
+  </ul>
+</section>
+
+<section id="securite">
+  <h2>La sécurité, expliquée simplement</h2>
+  <h3>Chiffré de bout en bout</h3>
+  <p>Tes messages, Ploc et clins d'œil sont chiffrés <b>sur ton ordinateur</b>, avant de partir, avec <b>MLS</b> (un standard international, RFC 9420). Seul l'ordinateur de ton contact peut les déchiffrer. Le serveur ne fait que transmettre des données illisibles, et les efface dès qu'elles sont livrées.</p>
+  <h3>Les empreintes de sécurité (🔒)</h3>
+  <p>En haut de chaque conversation, le 🔒 affiche deux suites de chiffres : la tienne et celle de ton contact. <b>Comparez-les une fois, de vive voix ou par téléphone</b> : si elles correspondent des deux côtés, personne ne s'est glissé entre vous. Si Ploc t'annonce un jour que « la clé de sécurité a changé » alors que ton ami n'a pas changé d'ordinateur, méfie-toi et revérifiez.</p>
+  <h3>Si une conversation ne passe plus</h3>
+  <p>Clique sur 🔒 › <b>Renouveler la connexion sécurisée</b> : vos deux appareils repartent sur des clés toutes neuves, et c'est noté dans la conversation des deux côtés. En cas de doute plus sérieux (ordinateur prêté, clés peut-être copiées) : <b>Fichier › Mon compte et sécurité › Générer une nouvelle empreinte</b>. Tous tes contacts en sont prévenus ; recomparez vos empreintes.</p>
+  <h3>Ce que le serveur sait, et ne sait pas</h3>
+  <table>
+    <tr><th>Le serveur connaît</th><th>Le serveur ne connaît pas</th></tr>
+    <tr><td>Ton identifiant, ton pseudo, ton message perso, ton image<br>Ta liste de contacts<br>Qui envoie un message à qui, et quand<br>Tes sessions ouvertes</td>
+        <td>Le contenu de tes messages<br>Ton mot de passe (seulement une empreinte)<br>Ta phrase de récupération (seulement une empreinte)<br>Ton email, ton téléphone (jamais demandés)<br>L'historique de tes conversations</td></tr>
+  </table>
+  <h3>Ton compte</h3>
+  <ul>
+    <li>Active la <b>double authentification</b> (Fichier › Mon compte et sécurité) : même avec ton mot de passe, personne ne pourra se connecter sans ton téléphone.</li>
+    <li>Un mot de passe <b>unique</b>, que tu n'utilises nulle part ailleurs.</li>
+    <li>Sur un PC qui n'est pas le tien : ne coche pas « Rester connecté », et pense à te déconnecter.</li>
+  </ul>
+</section>
+
+<section id="prudence">
+  <h2>⚠️ Prudence : Internet peut être très méchant</h2>
+  <div class="box danger">
+    <p><b>Ploc est une messagerie : tu parles à de vraies personnes, et tout le monde n'a pas de bonnes intentions.</b> Le chiffrement protège tes messages des curieux en chemin. Il ne te protège pas de la personne à qui tu écris.</p>
+  </div>
+  <ul>
+    <li><b>Méfie-toi des inconnus.</b> Sur Internet, n'importe qui peut prétendre être n'importe qui. Un pseudo, une photo, un âge, une histoire touchante : tout ça s'invente en deux secondes.</li>
+    <li><b>Ne donne jamais ton mot de passe, ta phrase de récupération ou un code de double authentification.</b> Personne n'en a besoin, pas même « l'équipe Ploc » : Ploc ne te les demandera jamais, ni par message, ni par email.</li>
+    <li><b>Pas d'argent, pas de coordonnées bancaires, pas de codes de cartes cadeaux.</b> « Un ami en galère », « un colis bloqué », « tu as gagné »… ce sont des arnaques classiques.</li>
+    <li><b>Réfléchis avant d'envoyer une photo ou une info perso</b> (adresse, école, travail, horaires). Une fois envoyée, tu ne contrôles plus ce que l'autre en fait. Il peut faire une capture d'écran, même d'un message chiffré.</li>
+    <li><b>Ne te laisse pas mettre la pression.</b> Urgence, menaces, chantage, demandes insistantes : coupe la conversation et parles-en à quelqu'un de confiance.</li>
+    <li><b>Méfie-toi des liens</b>, même venant d'un ami : son compte a peut-être été piraté. En cas de doute, demande-lui par un autre moyen.</li>
+    <li><b>Clic droit sur un contact</b> : <b>Rendre muet</b> (plus de sons ni de notifications, il n'en sait rien), <b>Bloquer</b> (il ne peut plus t'écrire ni te voir en ligne, et il n'est pas prévenu) ou <b>Retirer</b> de tes contacts.</li>
+  </ul>
+  <div class="box warn">
+    <p><b>Mineurs :</b> ne rencontre jamais en vrai quelqu'un connu sur Internet sans en parler à un adulte de confiance. Si quelqu'un te met mal à l'aise, te demande des photos ou de garder un secret : arrête de lui répondre et parles-en. En France : <b>3018</b> (gratuit, anonyme) pour le harcèlement et les violences en ligne.</p>
+  </div>
+  <div class="box warn">
+    <p><b>Ploc n'est pas un service d'urgence.</b> En danger : appelle le <b>112</b> (ou le 17 en France).</p>
+  </div>
+</section>
+
+<section id="limites">
+  <h2>Les limites, en toute honnêteté</h2>
+  <ul>
+    <li><b>Ploc est jeune</b> et n'a pas encore été audité par des experts en sécurité indépendants. Ne l'utilise pas pour des secrets dont ta vie ou ta liberté dépend.</li>
+    <li><b>Les métadonnées</b> (qui parle à qui, et quand) sont visibles du serveur, même si le contenu ne l'est pas.</li>
+    <li><b>Un appareil à la fois</b> : si tu changes d'ordinateur, les messages envoyés à l'ancien entre-temps sont perdus.</li>
+    <li><b>Pas d'historique sur le serveur</b> : si tu perds ton ordinateur, tes anciennes conversations partent avec lui.</li>
+    <li>Pas encore de système de signalement : en cas de problème, bloque le compte (clic droit sur le contact).</li>
+  </ul>
+  <p>Ploc est fourni tel quel, sans garantie. Tu restes responsable de ce que tu écris et de ce que tu partages.</p>
+</section>
+
+</main>
+<footer>Ploc · logiciel libre (AGPL-3.0) · bons plocs, et prudence ! 😉</footer>
+<script>
+  // Même thème que l'appli : ses préférences d'affichage (même origine, même stockage)
+  const r = document.documentElement;
+  try {
+    const ui = JSON.parse(localStorage.getItem('papote.ui')) || {};
+    if (ui.os === 'seven') r.dataset.os = 'seven';
+    if (ui.dark) r.setAttribute('data-dark', '');
+  } catch {}
+  // Pas de menu du moteur web, pas de rechargement ni de zoom : ce n'est pas un navigateur
+  document.addEventListener('contextmenu', e => e.preventDefault());
+  document.addEventListener('keydown', e => {
+    const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
+    if (k === 'f5' || k === 'f12' || (c && ['r', 'p', 'u', 's', '+', '-', '=', '0'].includes(k)) || (c && e.shiftKey && ['i', 'j', 'c'].includes(k))) e.preventDefault();
+  }, true);
+  addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, {passive:false});
+</script>
+</body>
+</html>

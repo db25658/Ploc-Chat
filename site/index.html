@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ploc — la messagerie de 2006, refaite pour aujourd'hui</title>
+<meta name="description" content="Ploc : messagerie instantanée libre et chiffrée de bout en bout. Ploc, clins d'œil, émoticônes perso, thèmes XP et 7, comptes sans email ni téléphone.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  :root{
+    --luna:#0a58d8; --luna-hi:#3a8cf3; --luna-lo:#0840b0;
+    --sky1:#1f63d0; --sky2:#6fb0f0; --sky3:#bfe2fb;
+    --grass:#4f9a2c; --grass-hi:#8fd060;
+    --beige:#ece9d8; --paper:#fff; --line:#c5c2b2;
+    --go:#3c9a2e; --go-lo:#256b1b;
+    --ink:#1b1b1b; --muted:#4f4f4f; --link:#0b3fa8;
+    --bar:#245edb;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;scroll-padding-top:16px}
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+  body{
+    margin:0;color:var(--ink);font:15px/1.6 Tahoma,"Segoe UI",Verdana,sans-serif;
+    background:linear-gradient(180deg,var(--sky1) 0%,var(--sky2) 55%,var(--sky3) 100%) fixed;
+    padding-bottom:56px;
+  }
+  /* Les collines : dessinées ici, en dégradés (création originale) */
+  body::before{
+    content:"";position:fixed;left:0;right:0;bottom:0;height:46vh;z-index:-1;pointer-events:none;
+    background:
+      radial-gradient(120% 90% at 18% 100%,#79c443 0 48%,transparent 49%),
+      radial-gradient(110% 80% at 85% 105%,#5aa832 0 50%,transparent 51%),
+      radial-gradient(160% 70% at 50% 120%,#3f8a22 0 55%,transparent 56%);
+  }
+  a{color:var(--link)}
+  a:focus-visible,button:focus-visible{outline:2px dotted #000;outline-offset:2px}
+  img{max-width:100%;height:auto;display:block}
+  h1,h2,h3{font-family:"Trebuchet MS",Tahoma,sans-serif;line-height:1.2}
+  .wrap{max-width:1120px;margin:0 auto;padding:0 16px}
+
+  /* ---------- fenêtres façon 2006 ---------- */
+  .win{background:var(--beige);border:1px solid var(--luna-lo);border-radius:8px 8px 3px 3px;
+       box-shadow:0 12px 34px rgba(0,20,60,.35);overflow:hidden}
+  .tb{display:flex;align-items:center;gap:8px;height:30px;padding:0 6px 0 10px;color:#fff;
+      font:bold 13px "Trebuchet MS",Tahoma,sans-serif;text-shadow:1px 1px rgba(0,0,40,.55);
+      background:linear-gradient(180deg,#3d95ff 0%,var(--luna) 9%,#0a50d6 45%,#0d61ee 88%,#0849c4 100%)}
+  .tb .ico{width:16px;height:16px;flex:none}
+  .tb .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tb .ctl{display:flex;gap:2px}
+  .tb .ctl i{width:21px;height:21px;border:1px solid #fff;border-radius:3px;background:linear-gradient(#6ea6ff,#2763e6 55%,#3a78f5)}
+  .tb .ctl i:last-child{background:linear-gradient(#f4a083,#e0592f 55%,#ea6a3a)}
+  .win .body{padding:18px 22px}
+  .shot{background:var(--paper);border-top:1px solid var(--line)}
+  .shot button{all:unset;cursor:zoom-in;display:block}
+  .shot button:focus-visible{outline:2px dotted #000;outline-offset:-4px}
+  .cap{padding:12px 16px 14px;font-size:14px;color:var(--muted)}
+  .cap b{color:var(--ink)}
+
+  /* ---------- en-tête ---------- */
+  header.hero{padding:56px 0 40px;color:#fff}
+  .hero .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px;align-items:center}
+  .hero h1{font-size:64px;margin:0;letter-spacing:-1px;text-shadow:2px 3px 0 rgba(0,30,90,.35)}
+  .hero h1 img{display:inline-block;width:54px;height:54px;vertical-align:-6px;margin-right:6px}
+  .hero .pitch{font-size:22px;margin:10px 0 14px;font-family:"Trebuchet MS",Tahoma,sans-serif}
+  .hero p{margin:0 0 18px;max-width:46ch;text-shadow:0 1px 2px rgba(0,30,90,.4)}
+  .cta{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:10px}
+  .btn{display:inline-flex;align-items:center;gap:8px;padding:11px 20px;border-radius:5px;font:bold 15px "Trebuchet MS",Tahoma,sans-serif;
+       text-decoration:none;border:1px solid #003c74;color:var(--ink);background:linear-gradient(#fff,#e6e2d4 90%);cursor:pointer}
+  .btn:hover{box-shadow:inset 0 0 0 2px #f8c254}
+  .btn.go{color:#fff;background:linear-gradient(#5fc04a,var(--go) 55%,var(--go-lo));border-color:#1d5512;text-shadow:1px 1px rgba(0,40,0,.5)}
+  .btn[aria-disabled="true"]{opacity:.6;pointer-events:none}
+  .small{font-size:13px;opacity:.95}
+  .hero .win{position:relative}
+  .wizzbar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 12px;background:var(--beige);border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+  .wizz{animation:wizz .6s linear}
+  @keyframes wizz{10%,50%,90%{transform:translate(-7px,-3px)}30%,70%{transform:translate(7px,3px)}20%,60%{transform:translate(-5px,4px)}40%,80%{transform:translate(5px,-4px)}}
+
+  /* notification qui glisse (une seule fois, au chargement) */
+  .toast{position:fixed;right:16px;bottom:66px;width:270px;z-index:20;border:1px solid var(--luna-lo);border-radius:6px 6px 0 0;
+         background:linear-gradient(#fff,#d6e4fb);box-shadow:2px 4px 14px rgba(0,0,0,.35);transform:translateY(160%);transition:transform .5s ease}
+  .toast.on{transform:none}
+  .toast .tb{height:24px;font-size:11px}
+  .toast .in{display:flex;gap:10px;align-items:center;padding:10px 12px;font-size:13px;color:#1c3f94}
+  .toast img{width:44px;height:44px;border-radius:5px;border:2px solid #6cbf45}
+  @media (prefers-reduced-motion:reduce){.toast{transition:none}.wizz{animation:none}}
+
+  /* ---------- sections ---------- */
+  section{padding:34px 0}
+  .head{color:#fff;margin:0 0 18px;max-width:62ch;width:fit-content;padding:12px 18px;border-radius:6px;background:rgba(8,46,140,.62);border:1px solid rgba(255,255,255,.35)}
+  .head h2{font-size:34px;margin:0 0 6px;text-shadow:2px 2px 0 rgba(0,30,90,.3)}
+  .head p{margin:0;text-shadow:0 1px 2px rgba(0,30,90,.45)}
+
+  /* nouveautés = une conversation */
+  .chat{background:var(--paper);margin:0;padding:14px 18px;border-top:1px solid var(--line);max-height:480px;overflow:auto}
+  .msg{margin:0 0 12px}
+  .who{color:#6a6a6a;font-size:13px}
+  .who b{color:var(--luna);font-weight:normal}
+  .say{margin:2px 0 0 14px;color:#0b3fa8;font-family:"Comic Sans MS","Trebuchet MS",sans-serif}
+  .say ul{margin:4px 0;padding-left:18px}
+  .sys{margin:10px 0;color:#c00;font-weight:bold;font-size:13px}
+  .typing{border-top:1px solid var(--line);padding:8px 16px;font-size:13px;color:var(--muted);background:var(--beige)}
+
+  /* galerie : tailles variées, pas une grille de cartes identiques */
+  .gal{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:22px}
+  .g-wink{grid-column:span 8}.g-retro{grid-column:span 4}
+  .g-detach{grid-column:span 12}
+  .detach{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.2fr);gap:0;align-items:start;background:var(--paper)}
+  .detach .shot{border-top:0}
+  .detach .shot:first-child{border-right:1px solid var(--line)}
+  .g-themes{grid-column:span 12}
+  .themes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;background:var(--paper)}
+  .themes figure{margin:0;border-right:1px solid var(--line)}
+  .themes figure:last-child{border-right:0}
+  .themes figcaption{text-align:center;font-size:13px;padding:6px;color:var(--muted)}
+  .g-dark{grid-column:span 7}.g-notes{grid-column:span 5}.g-menu{grid-column:span 5}.g-acct{grid-column:span 7}
+
+  /* sécurité */
+  .secu{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:22px;align-items:start}
+  table{border-collapse:collapse;width:100%;font-size:14px;background:var(--paper)}
+  th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+  th{background:#f3f1e6}
+  .warn{background:#fff6d6;border:1px solid #e0c34d;border-radius:4px;padding:10px 14px;margin:12px 0 0;font-size:14px}
+
+  /* téléchargement */
+  .dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+  .dl .opt{background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:14px 16px}
+  .dl h3{margin:0 0 6px;font-size:18px;color:var(--luna)}
+  .dl ul{margin:6px 0 12px;padding-left:20px}
+  #dl-version{word-break:break-all;font-size:12px;color:var(--muted);margin:12px 0 0}
+
+  /* barre des tâches (navigation) */
+  nav.task{position:fixed;left:0;right:0;bottom:0;height:42px;z-index:30;display:flex;align-items:center;gap:6px;padding:0 0 0 0;
+           background:linear-gradient(180deg,#3d8cf5 0%,var(--bar) 10%,#2257d5 85%,#1941a5 100%);box-shadow:0 -1px 0 rgba(255,255,255,.4) inset}
+  .task .start{height:100%;display:flex;align-items:center;gap:7px;padding:0 18px 0 12px;color:#fff;text-decoration:none;
+               font:bold italic 17px "Trebuchet MS",Tahoma,sans-serif;text-shadow:1px 1px rgba(0,30,0,.55);
+               background:linear-gradient(180deg,#5fc04a,var(--go) 50%,var(--go-lo));border-radius:0 12px 12px 0}
+  .task .start img{width:22px;height:22px}
+  .task .links{display:flex;gap:4px;flex:1;min-width:0;overflow:hidden}
+  .task .links a{flex:0 1 150px;min-width:0;height:30px;display:flex;align-items:center;padding:0 10px;color:#fff;text-decoration:none;
+                 font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid rgba(0,0,0,.25);border-radius:3px;background:rgba(255,255,255,.18)}
+  .task .links a:hover{background:rgba(255,255,255,.3)}
+  .task .tray{height:100%;display:flex;align-items:center;gap:8px;padding:0 14px;color:#fff;font-size:13px;
+              background:linear-gradient(180deg,#14a0f0,#0d8adf 15%,#0f7ad6 85%,#0d5cb7);border-left:1px solid rgba(0,0,0,.3)}
+
+  /* visionneuse */
+  dialog{padding:0;border:0;background:transparent;max-width:min(1400px,96vw);width:auto}
+  dialog::backdrop{background:rgba(0,10,40,.6)}
+  dialog .win{max-height:92vh;display:flex;flex-direction:column}
+  dialog img{max-height:calc(92vh - 30px);width:auto;margin:0 auto;background:#fff}
+  dialog .tb button{all:unset;cursor:pointer;width:21px;height:21px;border:1px solid #fff;border-radius:3px;background:linear-gradient(#f4a083,#e0592f 55%,#ea6a3a);color:#fff;text-align:center;line-height:19px;font-size:13px}
+
+  footer{color:#fff;text-align:center;padding:26px 16px 10px;font-size:13px;text-shadow:1px 1px 2px rgba(0,40,0,.7)}
+  .badges{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-bottom:12px}
+  .b88{width:88px;height:31px;display:grid;grid-template-columns:22px 1fr;align-items:center;border:1px solid #000;font:bold 9px/1.05 Verdana,sans-serif;text-align:left;text-shadow:none;color:#fff;overflow:hidden}
+  .b88 span:first-child{height:100%;display:grid;place-items:center;font-size:14px;background:#222}
+  .b88 span:last-child{padding:0 4px}
+  .b-mls{background:linear-gradient(#2e7d32,#1b5e20)}.b-agpl{background:linear-gradient(#b71c1c,#7f0000)}.b-pub{background:linear-gradient(#ef6c00,#bf360c)}.b-rust{background:linear-gradient(#5d4037,#3e2723)}
+
+  @media (max-width:900px){
+    .hero .wrap,.secu,.dl{grid-template-columns:1fr}
+    .hero h1{font-size:48px}
+    .gal>*{grid-column:span 12!important}
+    .detach{grid-template-columns:1fr}.detach .shot:first-child{border-right:0;border-bottom:1px solid var(--line)}
+    .themes{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .themes figure:nth-child(2){border-right:0}
+  }
+  @media (max-width:600px){
+    .task .links{display:none}.task .tray{margin-left:auto}
+    .head h2{font-size:28px}.hero .pitch{font-size:19px}
+    .win .body{padding:14px}
+    .toast{display:none}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero" id="accueil">
+  <div class="wrap">
+    <div>
+      <h1><img src="favicon.svg" alt="">Ploc</h1>
+      <p class="pitch">« Je te fais un ploc ? »<br>La messagerie de 2006, refaite pour aujourd'hui.</p>
+      <p>Les Ploc qui secouent la fenêtre, les clins d'œil en plein écran, les pseudos à rallonge et les thèmes XP. Avec, en plus, ce qui manquait à l'époque : des conversations chiffrées de bout en bout, et pas besoin d'email ni de numéro pour s'inscrire.</p>
+      <div class="cta">
+        <a class="btn go" href="#telecharger">Télécharger pour Windows</a>
+        <a class="btn" href="#nouveautes">Quoi de neuf ?</a>
+      </div>
+      <p class="small" id="hero-version">Gratuit, logiciel libre, sans pub.</p>
+    </div>
+    <div class="win" id="hero-win">
+      <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Ploc — Max ☆ le retour</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+      <div class="shot"><button type="button" data-zoom="img/app-xp.webp" aria-label="Agrandir la capture : la fenêtre de Ploc"><img src="img/app-xp.webp" width="1100" height="680" alt="Ploc : la liste de contacts à gauche, une conversation avec Max à droite, avec émoticônes, couleurs de texte et un Ploc reçu."></button></div>
+      <div class="wizzbar"><span>Vraie capture de Ploc, en thème Windows XP.</span><button class="btn" type="button" id="wizz-btn">⚡ Envoyer un Ploc</button></div>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<section id="nouveautes">
+  <div class="wrap">
+    <div class="head">
+      <h2>Quoi de neuf ?</h2>
+      <p>Les dernières versions, racontées par Ploc lui-même. Elles s'installent toutes seules dans l'appli.</p>
+    </div>
+    <div class="win">
+      <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Ploc — Conversation</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+      <div class="chat" id="chatlog" tabindex="0" aria-label="Historique des versions">
+        <div class="msg"><div class="who"><b>Papote 0.3.1</b> dit :</div><div class="say">Tes conversations sont maintenant chiffrées de bout en bout avec MLS : le serveur ne voit plus que des données illisibles. Et je me mets à jour tout seul, avec une signature vérifiée à chaque fois.</div></div>
+        <div class="msg"><div class="who"><b>Papote 0.3.2</b> dit :</div><div class="say">Nouvelle fenêtre « Tuto » : ce qu'est Ploc, comment ça marche, et comment rester prudent en ligne.</div></div>
+        <div class="msg"><div class="who"><b>Papote 0.3.3</b> dit :</div><div class="say">Clic droit sur un contact : <ul><li>rendre muet, sans qu'il le sache ;</li><li>bloquer, côté serveur : il ne peut plus t'écrire ni te voir en ligne ;</li><li>retirer de tes contacts.</li></ul>Et tu peux élargir ou rétrécir la liste des contacts.</div></div>
+        <div class="msg"><div class="who"><b>Papote 0.3.4</b> dit :</div><div class="say">Changer d'ordinateur ne bloque plus une conversation : la connexion sécurisée se relance toute seule.</div></div>
+        <div class="msg"><div class="who"><b>Papote 0.3.5</b> dit :</div><div class="say">Un garde-fou dans le 🔒 de chaque conversation : renouveler la connexion sécurisée. Et dans ton compte : générer une nouvelle empreinte. Les deux sont notés dans la conversation, des deux côtés.</div></div>
+        <div class="sys">⚡ Papote 0.3.6 vous a envoyé un Wizz : les notifications ne s'empilent plus.</div>
+        <div class="msg"><div class="who"><b>Papote 0.3.7</b> dit :</div><div class="say">« 📝 Mes notes » : une conversation avec toi-même. Tes notes restent sur ton ordinateur, rien ne part sur le serveur.</div></div>
+        <div class="msg"><div class="who"><b>Papote 0.3.8</b> dit :</div><div class="say">Mises à jour de sécurité : SQLite corrigé côté serveur, et compilation avec Node.js 24.</div></div>
+        <div class="msg"><div class="who"><b>Papote 0.3.9</b> dit :</div><div class="say">« Voir les empreintes » refonctionne, et voici le nouveau site, avec de vraies captures 😄</div></div>
+        <div class="msg"><div class="who"><b>Papote 0.3.10</b> dit :</div><div class="say">Plus solide face aux robots : inscriptions et tentatives de connexion limitées par adresse, et mises à jour du serveur signées.</div></div>
+        <div class="sys">⚡ Papote devient Ploc ! Même appli, mêmes contacts, mêmes conversations : la mise à jour s'occupe de tout.</div>
+        <div class="msg"><div class="who"><b>Ploc 0.4.0</b> dit :</div><div class="say">Salut 👋 Le Wizz s'appelle maintenant un <b>Ploc</b>. « Je te fais un ploc ce soir ? »</div></div>
+      </div>
+      <div class="typing">✎ Ploc est en train d'écrire la suite…</div>
+    </div>
+  </div>
+</section>
+
+<section id="fonctionnalites">
+  <div class="wrap">
+    <div class="head">
+      <h2>Comme à l'époque</h2>
+      <p>Toutes les captures viennent de l'appli, telle qu'elle tourne aujourd'hui. Clique pour agrandir.</p>
+    </div>
+    <div class="gal">
+      <figure class="win g-wink" style="margin:0">
+        <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Ploc et clins d'œil</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="shot"><button type="button" data-zoom="img/app-wink.webp" aria-label="Agrandir : un clin d'œil reçu"><img loading="lazy" src="img/app-wink.webp" width="1100" height="680" alt="Un clin d'œil « Pluie de cœurs » qui remplit la conversation."></button></div>
+        <figcaption class="cap"><b>Le Ploc secoue la fenêtre de ton ami.</b> Les clins d'œil s'affichent en grand, avec leur son. Dix Plocs d'affilée, c'est la fin d'une amitié.</figcaption>
+      </figure>
+      <figure class="win g-retro" style="margin:0">
+        <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Le bureau rétro</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="shot"><button type="button" data-zoom="img/app-retro.webp" aria-label="Agrandir : le bureau rétro"><img loading="lazy" src="img/app-retro.webp" width="1100" height="700" alt="Le mode bureau rétro : deux fenêtres Ploc et une barre des tâches."></button></div>
+        <figcaption class="cap"><b>Outils › Bureau rétro</b> : un petit bureau à l'ancienne dans l'appli, avec sa barre des tâches et son horloge.</figcaption>
+      </figure>
+      <figure class="win g-detach" style="margin:0">
+        <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Fenêtres détachées</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="detach">
+          <div class="shot"><button type="button" data-zoom="img/detach-list.webp" aria-label="Agrandir : la liste de contacts seule"><img loading="lazy" src="img/detach-list.webp" width="340" height="640" alt="La liste de contacts, seule dans sa fenêtre."></button></div>
+          <div class="shot"><button type="button" data-zoom="img/detach-chat.webp" aria-label="Agrandir : une conversation dans sa propre fenêtre"><img loading="lazy" src="img/detach-chat.webp" width="700" height="540" alt="Une conversation dans sa propre fenêtre Windows."></button></div>
+        </div>
+        <figcaption class="cap"><b>« Détacher »</b> envoie chaque conversation dans sa propre fenêtre Windows. Tu la poses où tu veux sur ton écran, comme en 2006. « Regrouper » remet tout dans une seule fenêtre à onglets.</figcaption>
+      </figure>
+      <figure class="win g-themes" style="margin:0">
+        <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Quatre thèmes</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="themes">
+          <figure><img loading="lazy" src="img/theme-xp-blue.webp" width="300" height="330" alt="Thème bleu"><figcaption>XP bleu</figcaption></figure>
+          <figure><img loading="lazy" src="img/theme-xp-olive.webp" width="300" height="330" alt="Thème olive"><figcaption>XP olive</figcaption></figure>
+          <figure><img loading="lazy" src="img/theme-xp-silver.webp" width="300" height="330" alt="Thème argent"><figcaption>XP argent</figcaption></figure>
+          <figure><img loading="lazy" src="img/theme-seven-blue.webp" width="300" height="330" alt="Thème Windows 7"><figcaption>Windows 7</figcaption></figure>
+        </div>
+      </figure>
+      <figure class="win g-dark" style="margin:0">
+        <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Mode sombre</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="shot"><button type="button" data-zoom="img/app-dark-seven.webp" aria-label="Agrandir : le mode sombre"><img loading="lazy" src="img/app-dark-seven.webp" width="1100" height="680" alt="Ploc en mode sombre, thème Windows 7."></button></div>
+        <figcaption class="cap"><b>Le mode sombre</b>, sur n'importe quel thème. Les couleurs de messages trop foncées sont éclaircies pour rester lisibles.</figcaption>
+      </figure>
+      <figure class="win g-notes" style="margin:0">
+        <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">📝 Mes notes</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="shot"><button type="button" data-zoom="img/app-notes.webp" aria-label="Agrandir : Mes notes"><img loading="lazy" src="img/app-notes.webp" width="1100" height="680" alt="La conversation « Mes notes »."></button></div>
+        <figcaption class="cap"><b>Une conversation avec toi-même</b> pour garder des notes. Elles restent sur ton ordinateur.</figcaption>
+      </figure>
+      <figure class="win g-menu" style="margin:0">
+        <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Tes contacts, tes règles</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="shot"><button type="button" data-zoom="img/app-menu.webp" aria-label="Agrandir : le menu d'un contact"><img loading="lazy" src="img/app-menu.webp" width="455" height="384" alt="Le menu du clic droit sur un contact : envoyer un message, rendre muet, bloquer, retirer."></button></div>
+        <figcaption class="cap"><b>Clic droit sur un contact</b> pour le rendre muet, le bloquer ou le retirer. Le compte bloqué n'en est pas prévenu.</figcaption>
+      </figure>
+      <figure class="win g-acct" style="margin:0">
+        <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Mon compte et sécurité</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="shot"><button type="button" data-zoom="img/app-account.webp" aria-label="Agrandir : Mon compte et sécurité"><img loading="lazy" src="img/app-account.webp" width="1100" height="680" alt="La fenêtre Mon compte et sécurité : identifiant, double authentification, empreinte, appareils, suppression du compte."></button></div>
+        <figcaption class="cap"><b>Double authentification</b> avec ton appli de codes, déconnexion de tous tes appareils, nouvelle empreinte, suppression du compte : tout est au même endroit.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="securite">
+  <div class="wrap">
+    <div class="head">
+      <h2>Chiffré, pour de vrai</h2>
+      <p>À l'époque, tout passait en clair. Aujourd'hui, Ploc chiffre chaque message sur ton ordinateur avant qu'il ne parte.</p>
+    </div>
+    <div class="secu">
+      <div class="win">
+        <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">🔒 Empreintes de sécurité</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="shot"><button type="button" data-zoom="img/app-fingerprints.webp" aria-label="Agrandir : les empreintes de sécurité"><img loading="lazy" src="img/app-fingerprints.webp" width="1100" height="680" alt="Les deux empreintes de sécurité affichées dans une conversation."></button></div>
+        <div class="cap">Clique sur 🔒 dans une conversation. Si vos deux empreintes correspondent des deux côtés, personne ne s'est glissé entre vous.</div>
+      </div>
+      <div class="win">
+        <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Ce que le serveur sait</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="body">
+          <p style="margin-top:0">Les messages sont chiffrés avec <b>MLS</b>, le standard de l'IETF (RFC 9420). Le serveur ne fait que transmettre des données illisibles, et les efface dès qu'elles sont livrées.</p>
+          <table>
+            <tr><th>Le serveur connaît</th><th>Il ne connaît pas</th></tr>
+            <tr><td>Ton identifiant, ton pseudo, ton message perso, ton image<br>Ta liste de contacts<br>Qui écrit à qui, et quand</td>
+                <td>Le contenu de tes messages<br>Ton mot de passe (seulement une empreinte)<br>Ton email ou ton téléphone : jamais demandés<br>L'historique de tes conversations</td></tr>
+          </table>
+          <p class="warn"><b>Internet peut être très méchant.</b> Le chiffrement te protège des curieux en chemin, pas de la personne à qui tu écris. Ploc ne te demandera jamais ton mot de passe. Le tuto, livré dans l'appli, explique comment rester prudent.</p>
+          <p class="small" style="margin:10px 0 0">Ploc est jeune et n'a pas encore été audité par des experts indépendants. Ne l'utilise pas pour des secrets dont ta sécurité dépend.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="telecharger">
+  <div class="wrap">
+    <div class="head">
+      <h2>Télécharger</h2>
+      <p>Pour Windows 10 et 11. Android et iOS viendront plus tard.</p>
+    </div>
+    <div class="win">
+      <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Téléchargement</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
+      <div class="body">
+        <div class="dl">
+          <div class="opt">
+            <h3>Installeur</h3>
+            <ul><li>Installation sans droits administrateur</li><li>Raccourci dans le menu Démarrer</li><li>Se met à jour tout seul</li></ul>
+            <a class="btn go" href="telecharger/Ploc-setup.exe" download data-file>Télécharger l'installeur</a>
+          </div>
+          <div class="opt">
+            <h3>Portable</h3>
+            <ul><li>Un seul fichier, aucune installation</li><li>Tes réglages dans un dossier PlocData, à côté du fichier</li><li>Se met à jour tout seul aussi</li></ul>
+            <a class="btn" href="telecharger/Ploc-portable.exe" download data-file>Télécharger la version portable</a>
+          </div>
+        </div>
+        <p id="dl-version" hidden></p>
+        <p class="small" style="margin:10px 0 0;color:var(--muted)">L'appli n'est pas encore signée : Windows SmartScreen peut afficher « Windows a protégé votre ordinateur ». Clique alors sur « Informations complémentaires », puis « Exécuter quand même ». Les empreintes SHA-256 ci-dessus te permettent de vérifier le fichier.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="badges" aria-label="Badges">
+    <span class="b88 b-mls"><span>🔒</span><span>Chiffré<br>MLS</span></span>
+    <span class="b88 b-agpl"><span>♥</span><span>Logiciel<br>libre AGPL</span></span>
+    <span class="b88 b-pub"><span>✋</span><span>Sans pub<br>ni pistage</span></span>
+    <span class="b88 b-rust"><span>⚙</span><span>Fait en<br>Rust</span></span>
+  </div>
+  <p style="margin:0 0 4px">Meilleur affichage en 1024×768. Ou n'importe quelle taille, en fait.</p>
+  <p style="margin:0">Ploc n'est affilié à aucune entreprise. Illustrations, animations et sons : créations originales du projet.</p>
+</footer>
+
+<nav class="task" aria-label="Navigation">
+  <a class="start" href="#telecharger"><img src="favicon.svg" alt="">Télécharger</a>
+  <div class="links">
+    <a href="#accueil">Ploc</a><a href="#nouveautes">Quoi de neuf ?</a><a href="#fonctionnalites">Comme à l'époque</a><a href="#securite">Chiffré</a>
+  </div>
+  <div class="tray"><span aria-hidden="true">🔒</span><span id="clock"></span></div>
+</nav>
+
+<div class="toast" id="toast" role="status" aria-live="polite">
+  <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Ploc</span></div>
+  <div class="in"><img src="img/theme-xp-blue.webp" alt="" style="object-fit:cover;object-position:2% 25%"><div><b>Max ☆ le retour</b><br>vient de se connecter.</div></div>
+</div>
+
+<dialog id="zoom" aria-label="Capture agrandie">
+  <div class="win">
+    <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t" id="zoom-t">Capture</span><button type="button" id="zoom-x" aria-label="Fermer">✕</button></div>
+    <img id="zoom-img" alt="">
+  </div>
+</dialog>
+
+<script>
+  // Horloge de la barre des tâches
+  const clock = document.getElementById('clock');
+  const tick = () => clock.textContent = new Date().toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'});
+  tick(); setInterval(tick, 15000);
+
+  // Le Ploc : la fenêtre tremble (et vibre un peu, si le son est permis)
+  const heroWin = document.getElementById('hero-win');
+  document.getElementById('wizz-btn').addEventListener('click', () => {
+    heroWin.classList.remove('wizz'); void heroWin.offsetWidth; heroWin.classList.add('wizz');
+    try {
+      const a = new (window.AudioContext || window.webkitAudioContext)(), t = a.currentTime, o = a.createOscillator(), g = a.createGain();
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(95, t); o.frequency.linearRampToValueAtTime(60, t + .6);
+      g.gain.setValueAtTime(.08, t); g.gain.exponentialRampToValueAtTime(.001, t + .6);
+      o.connect(g).connect(a.destination); o.start(t); o.stop(t + .62);
+    } catch {}
+  });
+
+  // Une notification, une seule fois, au chargement
+  const toast = document.getElementById('toast');
+  setTimeout(() => { toast.classList.add('on'); setTimeout(() => toast.classList.remove('on'), 6500); }, 1400);
+
+  // Visionneuse : clic sur une capture
+  const dlg = document.getElementById('zoom'), zimg = document.getElementById('zoom-img');
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-zoom]'); if (!b) return;
+    const img = b.querySelector('img');
+    zimg.src = b.dataset.zoom; zimg.alt = img.alt;
+    document.getElementById('zoom-t').textContent = b.closest('.win').querySelector('.tb .t').textContent;
+    dlg.showModal();
+  });
+  document.getElementById('zoom-x').addEventListener('click', () => dlg.close());
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+
+  // La conversation des nouveautés commence en bas, comme une vraie conversation
+  const log = document.getElementById('chatlog'); log.scrollTop = log.scrollHeight;
+
+  // Version en ligne et empreintes ; boutons grisés si un fichier manque
+  (async () => {
+    try {
+      const v = await (await fetch('telecharger/version.json', {cache:'no-store'})).json();
+      const el = document.getElementById('dl-version');
+      el.textContent = `Version ${v.version} du ${v.date}. SHA-256 installeur : ${v.setup_sha256} · portable : ${v.portable_sha256}`;
+      el.hidden = false;
+      document.getElementById('hero-version').textContent = `Version ${v.version} · gratuit, logiciel libre, sans pub.`;
+    } catch {}
+    for (const a of document.querySelectorAll('[data-file]')) {
+      try { const r = await fetch(a.getAttribute('href'), {method:'HEAD', cache:'no-store'}); if (!r.ok) throw 0; }
+      catch { a.setAttribute('aria-disabled', 'true'); a.textContent += ' (bientôt)'; }
+    }
+  })();
+</script>
+</body>
+</html>

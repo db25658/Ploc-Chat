@@ -1,0 +1,40 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Node / front
+node_modules/
+dist/
+
+# Tauri
+client/src-tauri/gen/
+client/src-tauri/target/
+client/release/
+
+# Exécutables à télécharger : envoyés à part sur le serveur, jamais dans git
+site/telecharger/*
+!site/telecharger/.gitkeep
+
+# Secrets et configuration locale
+.env
+.env.*
+*.pem
+*.key
+
+# Paquets de déploiement fabriqués localement
+*.tar.gz
+
+# Bases de données locales
+*.db
+*.sqlite
+*.sqlite3
+
+# Éditeurs / système
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code (réglages locaux)
+.claude/settings.local.json

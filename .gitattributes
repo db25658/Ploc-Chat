@@ -1,0 +1,5 @@
+# Fichiers exécutés sous Linux : toujours des fins de ligne Unix (LF), même depuis Windows
+*.sh       text eol=lf
+*.service  text eol=lf
+deploy/*   text eol=lf
+*.cmd      text eol=crlf

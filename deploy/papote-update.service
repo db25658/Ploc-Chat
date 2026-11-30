@@ -1,0 +1,11 @@
+# Installé par deploy/install-autoupdate.sh
+[Unit]
+Description=Mise à jour automatique de Papote (dernière Release GitHub)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/papote-update
+PrivateTmp=true
+NoNewPrivileges=true

@@ -1,0 +1,24 @@
+# Service systemd du serveur Papote.
+# Installé par deploy/install.sh dans /etc/systemd/system/papote.service
+[Unit]
+Description=Serveur de messagerie Papote
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=papote
+Group=papote
+WorkingDirectory=/var/lib/papote
+# Écoute sur toutes les interfaces du conteneur : seul Traefik (réseau privé) y accède.
+Environment=PAPOTE_ADDR=0.0.0.0:8787
+Environment=PAPOTE_DB=sqlite:///var/lib/papote/papote.db
+# Site public (page de présentation + téléchargements), en lecture seule pour le service
+Environment=PAPOTE_SITE=/opt/papote/site
+ExecStart=/usr/local/bin/papote-server
+Restart=on-failure
+RestartSec=3
+# Le serveur ne peut jamais gagner de droits supplémentaires
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
