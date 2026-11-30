@@ -1,0 +1,75 @@
+# Compile et signe l'APK Android de Ploc -> client/out-android/Ploc-android.apk
+# (utilisé par android.yml pour les essais et par release.yml pour la publication)
+name: APK Android
+description: Compile et signe l'APK Android de Ploc
+inputs:
+  keystore-b64:
+    description: Keystore PKCS12 en base64 (secret ANDROID_KEYSTORE_B64)
+    required: true
+  keystore-password:
+    description: Mot de passe du keystore (secret ANDROID_KEYSTORE_PASSWORD)
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: client/package-lock.json
+
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: client/src-tauri -> target
+
+    - name: Compiler
+      shell: bash
+      working-directory: client
+      run: |
+        # SDK et NDK sont déjà installés sur les machines GitHub
+        export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+        npm ci
+        npx tauri android init --ci
+        # notre MainActivity (marges sous la barre d'état et au-dessus du clavier)
+        act="$(find src-tauri/gen/android -name MainActivity.kt | head -1)"
+        [ -n "$act" ] || { echo "::error::MainActivity.kt introuvable"; exit 1; }
+        echo "--- MainActivity générée :"; cat "$act"
+        cp android/MainActivity.kt "$act"
+        npx tauri android build --apk --target aarch64 armv7 x86_64
+
+    - name: Signer
+      shell: bash
+      working-directory: client
+      env:
+        KS_B64: ${{ inputs.keystore-b64 }}
+        KS_PASS: ${{ inputs.keystore-password }}
+      run: |
+        [ -n "$KS_B64" ] || { echo "::error::secret ANDROID_KEYSTORE_B64 absent"; exit 1; }
+        tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+        apk="$(find src-tauri/gen/android -name '*-release-unsigned.apk' | head -1)"
+        [ -n "$apk" ] || { echo "::error::APK introuvable"; find src-tauri/gen/android -name '*.apk'; exit 1; }
+        mkdir -p out-android
+        umask 077
+        printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/raw.p12"
+        # Vérifie le mot de passe, puis réécrit le keystore dans un format que Java lit à coup sûr
+        # (OpenSSL 3 chiffre par défaut d'une façon que certains outils Java refusent)
+        openssl pkcs12 -in "$RUNNER_TEMP/raw.p12" -passin env:KS_PASS -nodes -out "$RUNNER_TEMP/k.pem" \
+          || { echo "::error::mot de passe du keystore incorrect (secret ANDROID_KEYSTORE_PASSWORD)"; exit 1; }
+        openssl pkcs12 -export -in "$RUNNER_TEMP/k.pem" -name ploc -passout env:KS_PASS \
+          -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -out "$RUNNER_TEMP/ploc.p12"
+        rm -f "$RUNNER_TEMP/raw.p12" "$RUNNER_TEMP/k.pem"
+        "$tools/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+        "$tools/apksigner" sign --ks "$RUNNER_TEMP/ploc.p12" --ks-type PKCS12 --ks-pass env:KS_PASS \
+          --out out-android/Ploc-android.apk "$RUNNER_TEMP/aligned.apk"
+        rm -f "$RUNNER_TEMP/ploc.p12"
+        "$tools/apksigner" verify --print-certs out-android/Ploc-android.apk | head -3
+        ls -la out-android

@@ -447,13 +447,33 @@ code{font:11px Consolas,monospace;background:#f0f0f0;padding:1px 3px}
   .emopanel{left:6px;right:6px;width:auto}
   .pickgrid{grid-template-columns:repeat(4,1fr);width:100%}
   .pickgrid button{width:100%}
-  .unified .listcol{width:auto;flex:1;border:0}
+  .unified .listcol{width:auto;flex:1;border:0;max-width:none}
   .unified .splitter{display:none}
   .unified.has-chat .listcol{display:none}
   .unified:not(.has-chat) .dock{display:none}
   .unified .backbtn{display:inline-block!important}
   .wzside{display:none}
 }
+/* Téléphone : tout un peu plus grand pour le doigt, et rien de ce qui n'a de sens que sur PC */
+html.mobile{zoom:1.2}
+html.mobile .layoutbtn,html.mobile #mShell,html.mobile .splitter,html.mobile #wList>.titlebar .tbtns{display:none!important}
+html.mobile .contact{padding-top:7px;padding-bottom:7px}
+/* le menu : un bouton ☰, qui ouvre toutes les rubriques à plat, en plein écran */
+.mobmenu,.mobclose{display:none}
+html.mobile .me{position:relative}
+html.mobile .mobmenu{display:block;position:absolute;right:6px;top:6px;z-index:2;border:1px solid #8aa5d8;border-radius:4px;background:rgba(255,255,255,.85);font-size:18px;line-height:1;padding:6px 9px;color:#0a3a9a}
+html.mobile .menubar{display:none}
+html.mobile .menubar.mobopen{display:block;position:fixed;inset:0;z-index:60;overflow:auto;background:#fff;padding:0 0 24px}
+html.mobile .menubar.mobopen .mobclose{display:block;position:sticky;top:0;padding:12px 16px;font-weight:bold;background:#eef3fb;border-bottom:1px solid #c5d3ee;color:#0a3a9a}
+html.mobile .menubar.mobopen .menu{display:block;padding:14px 16px 4px;font-weight:bold;color:#0a3a9a;background:none}
+html.mobile .menubar.mobopen .dropdown{display:block!important;position:static;box-shadow:none;border:0;min-width:0;background:none;padding:0}
+html.mobile .menubar.mobopen .dropdown div{padding:11px 22px;font-weight:normal;color:#1b1b1b;border-radius:0}
+html.mobile .menubar.mobopen .dropdown .lbl{padding:8px 22px 2px;color:#777;font-size:.9em}
+html.mobile [data-layout],html.mobile #mAvatar2{display:none!important}
+html.mobile[data-dark] .menubar.mobopen{background:#1e222b}
+html.mobile[data-dark] .menubar.mobopen .dropdown div{color:#e4e6eb}
+html.mobile[data-dark] .menubar.mobopen .mobclose{background:#262b36;color:#c9d6f5;border-color:#3c4456}
+html.mobile .ctab{padding-top:5px;padding-bottom:5px}
 </style>
 </head>
 <body>
@@ -464,7 +484,7 @@ code{font:11px Consolas,monospace;background:#f0f0f0;padding:1px 3px}
     <div class="titlebar"><span class="ticon" data-brand></span><span class="ttext">Ploc</span>
       <div class="tbtns"><button class="tb min" title="Réduire"></button><button class="tb max" title="Agrandir"></button><button class="tb close" title="Fermer"></button></div></div>
     <div class="wbody">
-      <div class="menubar"><span class="menu" id="mFile">Fichier
+      <div class="menubar"><div class="mobclose" id="mobClose">✕ Fermer</div><span class="menu" id="mFile">Fichier
           <div class="dropdown">
             <div id="mAccount">Mon compte et sécurité…</div>
             <div id="mLogout">Se déconnecter</div>
@@ -537,7 +557,7 @@ code{font:11px Consolas,monospace;background:#f0f0f0;padding:1px 3px}
         <button class="xpbtn h" id="connCancel">Annuler</button>
       </div>
       <div class="listmain" id="listmain" hidden><div class="listcol">
-      <div class="me">
+      <div class="me"><button class="mobmenu" id="mobMenu" type="button" aria-label="Menu">☰</button>
         <div class="frame online" id="meFrame" title="Clique pour changer ton image perso"><div id="meAvatar"></div></div>
         <div class="meinfo">
           <div class="mename" id="meName" title="Clique pour changer ton pseudo"></div>
@@ -828,6 +848,9 @@ const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const rnd = (a, b) => a + Math.random() * (b - a);
 /* petit écran : mesuré sur la fenêtre qui affiche la conversation (la séparée si elle existe) */
+/* Android (ou iPhone) : un seul écran, au doigt ; pas de fenêtres à détacher ni de faux bureau */
+const IS_MOBILE = /Android|iPhone|iPad/i.test(navigator.userAgent);
+if (IS_MOBILE) document.documentElement.classList.add('mobile');
 const narrow = () => (chatPop && !chatPop.closed ? chatPop : window).matchMedia('(max-width:700px)').matches;
 let uid = 0;
 
@@ -1045,7 +1068,7 @@ function playWink(w, container){
 }
 
 /* Version réelle : celle de l'exe (tauri.conf.json), lue au démarrage */
-let APP_VERSION = '0.4.5';
+let APP_VERSION = '0.4.6';
 try { window.__TAURI_INTERNALS__?.invoke('plugin:app|version').then(v => { if (v) APP_VERSION = v; }).catch(() => {}); } catch {}
 /* ======================= Données ======================= */
 const me = {name:'Toi (H) ~ retour en 2006 ~', msg:'Ploc is back !!! :D bisou', status:'online',
@@ -1060,12 +1083,12 @@ const notesC = {id:NOTES, name:'📝 Mes notes', msg:'à toi-même, sur cet appa
 let notesLoaded = false;
 const byId = id => id === NOTES ? notesC : contacts.find(c => c.id === id);
 const TIPS = [
-  'Astuce : double-clique sur un contact pour discuter.',
+  IS_MOBILE ? 'Astuce : touche un contact pour discuter.' : 'Astuce : double-clique sur un contact pour discuter.',
   "Astuce : un Ploc, c'est mignon. Dix Plocs, c'est la fin d'une amitié.",
   "Astuce : envoie un clin d'œil avec le bouton ;) à côté du Ploc.",
   'Astuce : clique sur ton image perso pour la changer (GIF animé accepté).',
   'Astuce : Outils → Apparence pour passer de Windows XP à Windows 7.',
-  'Astuce : « Détacher » sort les conversations dans leur propre fenêtre, « Regrouper » les remet ici.',
+  ...(IS_MOBILE ? [] : ['Astuce : « Détacher » sort les conversations dans leur propre fenêtre, « Regrouper » les remet ici.']),
   'Astuce : crée une émoticône perso avec le raccourci « a »… et regarde le chaos.',
   'Astuce : écris « bisou » dans un message pour voir une émoticône perso.',
   'Astuce : pour ajouter un ami, tape son identifiant dans la barre de recherche puis clique sur +.',
@@ -1299,7 +1322,10 @@ function openChat(id){
   selectChat(id);
   showWin(chatWin());
   if (!narrow()) input.focus();
+  else if (IS_MOBILE && !(history.state && history.state.chat)) history.pushState({chat:1}, '');
 }
+function backToList(){ current = null; renderTabs(); renderContacts(); renderTasks(); }
+if (IS_MOBILE) window.addEventListener('popstate', () => { if (current) backToList(); });
 setInterval(() => { if (contacts.some(c => c.status === 'offline' && c.lastSeen)){ renderContacts(); renderChatSeen(); } }, 60000);
 
 /* Affiche la conversation d'un onglet */
@@ -1408,13 +1434,14 @@ onChat('click', '#ctabs', e => {
   if (e.target.closest('[data-list]')){ const l = $('#tabList'); l.hidden = !l.hidden; if (!l.hidden) renderTabList(); return; }
   const t = e.target.closest('.ctab');
   if (e.target.closest('[data-close]')){ closeTab(t.dataset.id); return; }
-  if (e.target.closest('[data-back]')){ current = null; renderTabs(); renderContacts(); renderTasks(); return; }
+  if (e.target.closest('[data-back]')){ if (IS_MOBILE && history.state && history.state.chat) history.back(); else backToList(); return; }
   const lb = e.target.closest('[data-layout-btn]');
   if (lb){ setLayout(lb.dataset.layoutBtn); return; }
   if (t && t.dataset.id !== current){ selectChat(t.dataset.id); if (!narrow()) input.focus(); }
 });
 /* Bascule fenêtre unique <-> fenêtres séparées : on déplace la zone de conversation */
 function setLayout(m){
+  if (IS_MOBILE && m === 'split') m = 'unified';
   layout = m;
   const pane = $('#chatPane');
   if (chatPop && m === 'unified') reclaimChat(false);
@@ -1873,6 +1900,14 @@ $('#meMsg').onclick = () => inlineEdit($('#meMsg'), me.msg, v => {
 });
 $('#meStatus').onchange = e => { me.status = e.target.value; renderMe(); net.wsSend({type:'presence', status:me.status}); };
 
+/* Téléphone : ☰ ouvre le menu à plat ; il se referme dès qu'on a choisi */
+$('#mobMenu').onclick = () => document.querySelector('.menubar').classList.add('mobopen');
+$('#mobClose').onclick = () => document.querySelector('.menubar').classList.remove('mobopen');
+document.querySelector('.menubar').addEventListener('click', e => {
+  const it = e.target.closest('.dropdown div');
+  if (it && !it.classList.contains('lbl')) setTimeout(() => document.querySelector('.menubar').classList.remove('mobopen'), 0);
+});
+
 /* Menu Outils */
 document.querySelectorAll('.menu').forEach(menu => menu.addEventListener('click', e => {
   const item = e.target.closest('.dropdown div');
@@ -1979,6 +2014,7 @@ function reclaimChat(closing){
 /* Préférences d'affichage, gardées sur cet appareil : thème et « bureau rétro » */
 const UI_KEY = 'papote.ui';
 const ui = (() => { try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch { return {}; } })();
+if (IS_MOBILE) ui.retro = false;
 const saveUi = () => { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch {} };
 /* fenêtre principale pleine fenêtre : en mode simple, sauf quand les conversations sont détachées */
 function applyFill(){
@@ -2052,7 +2088,8 @@ const net = {
     if (this.token) headers.Authorization = 'Bearer ' + this.token;
     let r;
     try { r = await fetch(this.base + path, {method, headers, body: body ? JSON.stringify(body) : undefined}); }
-    catch { throw new Error(`Impossible de joindre le serveur (${this.base}). Est-il bien lancé ?`); }
+    catch (e) { throw new Error(`Impossible de joindre le serveur (${this.base}). Est-il bien lancé ?` +
+      (IS_MOBILE ? ` [${location.origin} · ${e && e.message || e}]` : '')); }
     if (r.status === 204) return null;
     const data = await r.json().catch(() => ({}));
     if (!r.ok){ const e = new Error(data.error || `Erreur du serveur (${r.status}).`); e.status = r.status; e.data = data; throw e; }
@@ -2801,6 +2838,7 @@ renderMe(); renderContacts(); renderTabs(); renderTasks();
 if (auth.remember === false) $('#lgRemember').checked = false;
 if (auth.user) lgUser.value = auth.user;
 if (auth.stay) $('#lgStay').checked = true;
+if (IS_MOBILE) $('#lgStay').nextSibling.textContent = ' Rester connecté sur ce téléphone';
 setTimeout(() => (lgUser.value ? lgPass : lgUser).focus(), 50);
 resumeSession();
 </script>
