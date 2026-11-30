@@ -1,0 +1,63 @@
+# Compile et signe l'APK Android de Ploc -> client/out-android/Ploc-android.apk
+# (utilisé par android.yml pour les essais et par release.yml pour la publication)
+name: APK Android
+description: Compile et signe l'APK Android de Ploc
+inputs:
+  keystore-b64:
+    description: Keystore PKCS12 en base64 (secret ANDROID_KEYSTORE_B64)
+    required: true
+  keystore-password:
+    description: Mot de passe du keystore (secret ANDROID_KEYSTORE_PASSWORD)
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: client/package-lock.json
+
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: client/src-tauri -> target
+
+    - name: Compiler
+      shell: bash
+      working-directory: client
+      run: |
+        # SDK et NDK sont déjà installés sur les machines GitHub
+        export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+        npm ci
+        npx tauri android init --ci
+        npx tauri android build --apk --target aarch64 armv7 x86_64
+
+    - name: Signer
+      shell: bash
+      working-directory: client
+      env:
+        KS_B64: ${{ inputs.keystore-b64 }}
+        KS_PASS: ${{ inputs.keystore-password }}
+      run: |
+        [ -n "$KS_B64" ] || { echo "::error::secret ANDROID_KEYSTORE_B64 absent"; exit 1; }
+        tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+        apk="$(find src-tauri/gen/android -name '*-release-unsigned.apk' | head -1)"
+        [ -n "$apk" ] || { echo "::error::APK introuvable"; find src-tauri/gen/android -name '*.apk'; exit 1; }
+        mkdir -p out-android
+        umask 077
+        printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/ploc.p12"
+        "$tools/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+        "$tools/apksigner" sign --ks "$RUNNER_TEMP/ploc.p12" --ks-type PKCS12 --ks-pass env:KS_PASS \
+          --out out-android/Ploc-android.apk "$RUNNER_TEMP/aligned.apk"
+        rm -f "$RUNNER_TEMP/ploc.p12"
+        "$tools/apksigner" verify --print-certs out-android/Ploc-android.apk | head -3
+        ls -la out-android

@@ -8,19 +8,27 @@
 //! (réglages, session, cache WebView2) vont dans ce dossier `PlocData` au lieu du profil Windows.
 //! Rien n'est écrit ailleurs (hormis ce que WebView2 lui-même pourrait garder).
 
-use std::path::PathBuf;
+//! Android : même interface et même chiffrement ; tout ce qui touche aux fenêtres Windows (conversations
+//! détachées, clignotement, mode portable, mises à jour par installeur) n'existe que sur PC (`cfg(desktop)`).
+
 use std::sync::{Arc, Mutex};
+
+use tauri::{Manager, WebviewWindowBuilder};
+#[cfg(desktop)]
+use std::path::PathBuf;
+#[cfg(desktop)]
 use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(desktop)]
+use tauri::{webview::NewWindowResponse, LogicalSize, UserAttentionType, WebviewUrl, WindowEvent};
 
-use tauri::{
-    webview::NewWindowResponse, LogicalSize, Manager, UserAttentionType, WebviewUrl, WebviewWindowBuilder, WindowEvent,
-};
-
+#[cfg(desktop)]
 const PORTABLE_DIR: &str = "PlocData";
 /// Ancien nom (Papote ≤ 0.3) : renommé en `PlocData` au premier lancement.
+#[cfg(desktop)]
 const OLD_PORTABLE_DIR: &str = "PapoteData";
 
 /// Dossier de données portable, ou `None` pour le mode installé (profil Windows).
+#[cfg(desktop)]
 fn portable_data_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let parent = exe.parent()?;
@@ -47,6 +55,7 @@ fn portable_data_dir() -> Option<PathBuf> {
 }
 
 /// Taille de la fenêtre principale : étroite quand les conversations sont détachées, large sinon.
+#[cfg(desktop)]
 #[tauri::command]
 fn main_size(app: tauri::AppHandle, width: f64, height: f64) {
     if let Some(w) = app.get_webview_window("main") {
@@ -57,6 +66,7 @@ fn main_size(app: tauri::AppHandle, width: f64, height: f64) {
 }
 
 /// Fait clignoter dans la barre des tâches la fenêtre de conversation (chat = true) ou la principale.
+#[cfg(desktop)]
 #[tauri::command]
 fn flash(app: tauri::AppHandle, chat: bool) {
     for (label, w) in app.webview_windows() {
@@ -67,6 +77,7 @@ fn flash(app: tauri::AppHandle, chat: bool) {
 }
 
 /// Ferme pour de bon les fenêtres de conversation, une fois que l'interface a récupéré leur contenu.
+#[cfg(desktop)]
 #[tauri::command]
 fn close_chat_windows(app: tauri::AppHandle) {
     for (label, w) in app.webview_windows() {
@@ -98,8 +109,10 @@ async fn e2e(state: tauri::State<'_, E2eState>, cmd: String, args: serde_json::V
 // installée, version comprise (requireSignedVersion) : un serveur piraté ne peut ni pousser un faux
 // Papote, ni faire revenir à une vieille version.
 
+#[cfg(desktop)]
 struct PendingUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn update_check(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
     use tauri_plugin_updater::UpdaterExt;
@@ -115,6 +128,7 @@ async fn update_check(app: tauri::AppHandle) -> Result<Option<serde_json::Value>
     Ok(info)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
     let state = app.try_state::<PendingUpdate>().ok_or("mises à jour indisponibles")?;
@@ -133,6 +147,7 @@ async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
 
 /// Version portable : l'exe en cours ne peut pas être écrasé, mais il peut être renommé. On le met de
 /// côté, on écrit le nouveau à sa place, on le lance, et l'ancien est supprimé au démarrage suivant.
+#[cfg(desktop)]
 fn replace_portable(bytes: &[u8]) -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     let old = exe.with_extension("old");
@@ -148,6 +163,7 @@ fn replace_portable(bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(desktop)]
 fn cleanup_old_portable() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(exe.with_extension("old"));
@@ -155,10 +171,67 @@ fn cleanup_old_portable() {
     }
 }
 
+#[cfg(desktop)]
 static CHAT_WINDOWS: AtomicU32 = AtomicU32::new(0);
+
+// Sur Android : mêmes commandes, sans effet (pas de fenêtres à redimensionner ni d'installeur).
+#[cfg(mobile)]
+#[tauri::command]
+fn main_size(width: f64, height: f64) {
+    let _ = (width, height);
+}
+#[cfg(mobile)]
+#[tauri::command]
+fn flash(chat: bool) {
+    let _ = chat;
+}
+#[cfg(mobile)]
+#[tauri::command]
+fn close_chat_windows() {}
+#[cfg(mobile)]
+#[tauri::command]
+async fn update_check() -> Result<Option<serde_json::Value>, String> {
+    Ok(None)
+}
+#[cfg(mobile)]
+#[tauri::command]
+async fn update_install() -> Result<(), String> {
+    Err("Sur Android, la mise à jour se télécharge sur ploc.chat.".into())
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(desktop)]
+    desktop_run();
+    #[cfg(mobile)]
+    mobile_run();
+}
+
+#[cfg(mobile)]
+fn mobile_run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            // Clés de chiffrement : dans le dossier privé de l'appli (inaccessible aux autres applis)
+            let e2e_dir = app.path().app_data_dir()?.join("e2e");
+            app.manage(E2eState(Arc::new(Mutex::new(papote_e2e::E2e::new(e2e_dir)))));
+            let conf = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .cloned()
+                .expect("fenêtre « main » absente de tauri.conf.json");
+            WebviewWindowBuilder::from_config(app.handle(), &conf)?.build()?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![main_size, flash, close_chat_windows, e2e, update_check, update_install])
+        .run(tauri::generate_context!())
+        .expect("erreur au lancement de Ploc");
+}
+
+#[cfg(desktop)]
+fn desktop_run() {
     cleanup_old_portable();
     let context = tauri::generate_context!();
     let with_updates = context.config().plugins.0.contains_key("updater");

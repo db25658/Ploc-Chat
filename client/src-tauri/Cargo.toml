@@ -19,5 +19,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Chiffrement de bout en bout (MLS) : tout se passe ici, côté Rust ; les clés ne vont jamais dans l'interface web
 papote-e2e = { path = "../../crypto" }
-# Mises à jour automatiques, vérifiées par signature (clé publique injectée par la compilation GitHub)
+
+# Mises à jour automatiques, vérifiées par signature (clé publique injectée par la compilation GitHub).
+# PC seulement : sur Android, la mise à jour se télécharge depuis ploc.chat.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2.14"
