@@ -17,6 +17,7 @@
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
+    sync::Arc,
     time::Duration,
 };
 
@@ -29,7 +30,7 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, Notify, RwLock};
 
 use crate::{auth, db, now, AppState};
 
@@ -41,7 +42,14 @@ struct Conn {
     conn_id: u64,
     tx: mpsc::UnboundedSender<String>,
     status: String,
+    /// Empreinte du jeton de session qui a ouvert la connexion (pour la couper à la révocation)
+    token_hash: String,
+    /// Arrête la lecture : plus aucune trame n'est traitée après une révocation ou un remplacement
+    stop: Arc<Notify>,
 }
+
+/// Fréquence à laquelle une connexion ouverte revérifie que sa session existe toujours (expiration…)
+const REVALIDATE_EVERY: Duration = Duration::from_secs(60);
 
 /// Les applis connectées en ce moment (une par compte en V1 ; le multi-appareil viendra en V2).
 #[derive(Default)]
@@ -51,12 +59,13 @@ pub struct Hub {
 }
 
 impl Hub {
-    async fn register(&self, user_id: i64, tx: mpsc::UnboundedSender<String>, status: String) -> u64 {
+    async fn register(&self, user_id: i64, tx: mpsc::UnboundedSender<String>, status: String, token_hash: String, stop: Arc<Notify>) -> u64 {
         let conn_id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let old = self.conns.write().await.insert(user_id, Conn { conn_id, tx, status });
+        let old = self.conns.write().await.insert(user_id, Conn { conn_id, tx, status, token_hash, stop });
         if let Some(old) = old {
             // Connexion depuis un autre endroit : l'ancienne est prévenue puis fermée.
             let _ = old.tx.send(json!({ "type": "replaced" }).to_string());
+            old.stop.notify_one();
         }
         conn_id
     }
@@ -77,16 +86,27 @@ impl Hub {
         self.conns.write().await.get_mut(&user_id).map(|c| std::mem::replace(&mut c.status, status))
     }
 
-    /// Coupe la connexion d'un compte (sessions révoquées). Renvoie `true` s'il était connecté.
+    /// Coupe la connexion d'un compte (toutes ses sessions révoquées). Renvoie `true` s'il était connecté.
     pub async fn kick(&self, user_id: i64) -> bool {
-        match self.conns.write().await.remove(&user_id) {
-            Some(c) => {
-                // L'appli revient à l'écran de connexion ; le canal fermé termine la connexion.
-                let _ = c.tx.send(json!({ "type": "error", "error": "auth" }).to_string());
-                true
-            }
-            None => false,
+        self.kick_where(user_id, |_| true).await
+    }
+
+    /// Coupe la connexion d'un compte si elle a été ouverte avec cette session précise.
+    pub async fn kick_token(&self, user_id: i64, token_hash: &str) -> bool {
+        self.kick_where(user_id, |c| c.token_hash == token_hash).await
+    }
+
+    async fn kick_where(&self, user_id: i64, matches: impl Fn(&Conn) -> bool) -> bool {
+        let mut conns = self.conns.write().await;
+        if !conns.get(&user_id).is_some_and(&matches) {
+            return false;
         }
+        let c = conns.remove(&user_id).expect("présent");
+        // L'appli revient à l'écran de connexion ; la lecture s'arrête tout de suite, et le canal
+        // (désormais sans émetteur) se vide puis ferme la connexion.
+        let _ = c.tx.send(json!({ "type": "error", "error": "auth" }).to_string());
+        c.stop.notify_one();
+        true
     }
 
     /// Envoie un événement à un compte s'il est connecté. Renvoie `false` sinon.
@@ -153,10 +173,12 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
         return;
     };
     let status = clean_status(hello["status"].as_str());
+    let token_hash = hello["token"].as_str().map(auth::hash_token).unwrap_or_default();
 
     // 2. Enregistrement : tout ce qui part vers l'appli passe par ce canal
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let conn_id = st.hub.register(user_id, tx, status.clone()).await;
+    let stop = Arc::new(Notify::new());
+    let conn_id = st.hub.register(user_id, tx, status.clone(), token_hash.clone(), stop.clone()).await;
     let writer = tokio::spawn(async move {
         while let Some(m) = rx.recv().await {
             if sink.send(Message::Text(m.into())).await.is_err() {
@@ -170,12 +192,24 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
     flush_pending(&st, user_id).await;
     notify_contacts(&st, user_id, &json!({ "type": "presence", "user": username, "status": status })).await;
 
-    // 3. Boucle de lecture
-    while let Some(Ok(msg)) = stream.next().await {
-        match msg {
-            Message::Text(t) => handle_message(&st, user_id, &username, t.as_str()).await,
-            Message::Close(_) => break,
-            _ => {}
+    // 3. Boucle de lecture : s'arrête à la fermeture, à la révocation de la session (stop), ou si la
+    //    session a disparu ou expiré (revérifiée régulièrement)
+    let mut revalidate = tokio::time::interval(REVALIDATE_EVERY);
+    revalidate.tick().await;
+    loop {
+        tokio::select! {
+            _ = stop.notified() => break,
+            _ = revalidate.tick() => {
+                if !matches!(auth::session_by_hash(&st.db, &token_hash).await, Ok(Some(id)) if id == user_id) {
+                    st.hub.kick_token(user_id, &token_hash).await;
+                    break;
+                }
+            }
+            msg = stream.next() => match msg {
+                Some(Ok(Message::Text(t))) => handle_message(&st, user_id, &username, t.as_str()).await,
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                Some(Ok(_)) => {}
+            },
         }
     }
 
@@ -184,7 +218,11 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
     if st.hub.unregister(user_id, conn_id).await.is_some_and(|s| s != "offline") {
         went_offline(&st, user_id, &username).await;
     }
-    writer.abort();
+    // Le canal n'a plus d'émetteur : on laisse partir les derniers événements (ex. « error auth »), puis on coupe.
+    let abort = writer.abort_handle();
+    if tokio::time::timeout(Duration::from_secs(2), writer).await.is_err() {
+        abort.abort();
+    }
 }
 
 async fn handle_message(st: &AppState, user_id: i64, username: &str, text: &str) {

@@ -157,6 +157,16 @@ pub async fn session_user(db: &SqlitePool, token: &str) -> sqlx::Result<Option<(
     .await
 }
 
+/// Compte d'une session encore valable, par empreinte du jeton (revérification des connexions ouvertes).
+pub async fn session_by_hash(db: &SqlitePool, token_hash: &str) -> sqlx::Result<Option<i64>> {
+    let r: Option<(i64,)> = sqlx::query_as("SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?")
+        .bind(token_hash)
+        .bind(now())
+        .fetch_optional(db)
+        .await?;
+    Ok(r.map(|(id,)| id))
+}
+
 /// Le compte connecté, lu depuis l'en-tête `Authorization: Bearer <jeton>`.
 pub struct AuthUser {
     pub id: i64,
@@ -313,6 +323,8 @@ pub async fn login(
 
 pub async fn logout(State(st): State<AppState>, user: AuthUser) -> AppResult<StatusCode> {
     sqlx::query("DELETE FROM sessions WHERE token_hash = ?").bind(&user.token_hash).execute(&st.db).await?;
+    // la connexion temps réel ouverte avec cette session est coupée tout de suite
+    st.hub.kick_token(user.id, &user.token_hash).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -402,6 +414,8 @@ pub async fn recover(State(st): State<AppState>, Json(req): Json<RecoverReq>) ->
         .execute(&st.db)
         .await?;
     sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(id).execute(&st.db).await?;
+    // mot de passe réinitialisé : toute connexion ouverte (peut-être celle d'un voleur) est coupée
+    st.hub.kick(id).await;
     Ok(Json(json!({ "ok": true })))
 }
 
