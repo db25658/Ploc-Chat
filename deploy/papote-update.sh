@@ -9,8 +9,9 @@
 #    (latest.json en dernier : une appli ne voit jamais une version dont les fichiers manquent).
 #
 # Jeton GitHub (lecture seule, ce dépôt uniquement) : /etc/papote/github-token
-# Clé publique de signature des Releases : /etc/papote/release.pub. Si elle est présente, une Release
-# dont SHA256SUMS n'est pas signé par la clé privée correspondante n'est jamais installée.
+# Clé publique de signature des Releases : /etc/papote/release.pub, OBLIGATOIRE (installée à la main,
+# hors GitHub). Sans elle, ou si SHA256SUMS n'est pas signé par la clé privée correspondante, rien n'est
+# installé. Une version plus ancienne que celle en place est refusée (pas de retour arrière imposé).
 set -euo pipefail
 
 REPO="${PAPOTE_REPO:-db25658/ploc-chat}"
@@ -28,6 +29,8 @@ PUBKEY="${PAPOTE_RELEASE_PUB:-/etc/papote/release.pub}"
 
 log() { echo "[papote-update] $*"; }
 [ -s "$TOKEN_FILE" ] || { log "jeton absent ($TOKEN_FILE)"; exit 1; }
+openssl pkey -pubin -in "$PUBKEY" -noout 2>/dev/null \
+  || { log "clé publique de signature absente ou illisible ($PUBKEY) : aucune mise à jour"; exit 1; }
 TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
 api() { curl -fsSL --proto "$PROTO" -H "Authorization: Bearer $TOKEN" -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }
 
@@ -48,6 +51,10 @@ tag="$(jq -r '.tag_name' <<<"$release")"
 # Version déjà essayée sans succès : on attend la suivante (pas de redémarrages en boucle)
 [ "$tag" = "$(cat "$STATE/failed" 2>/dev/null || true)" ] && exit 0
 version="${tag#v}"
+deployed="$(cat "$STATE/deployed" 2>/dev/null || true)"
+if [ -n "$deployed" ] && [ "$(printf '%s\n%s\n' "${deployed#v}" "$version" | sort -V | tail -1)" != "$version" ]; then
+  log "$tag est plus ancienne que $deployed : refusée"; exit 1
+fi
 log "nouvelle version : $tag"
 
 work="$(mktemp -d)"
@@ -59,8 +66,7 @@ fetch() {
   api -H "Accept: application/octet-stream" -o "$work/$name" "$API/repos/$REPO/releases/assets/$id"
 }
 # Fichiers attendus, et rien d'autre (noms vérifiés : pas de chemin possible)
-expected=(SHA256SUMS papote-server papote-update.sh site.tar.gz latest.json version.json)
-[ -s "$PUBKEY" ] && expected+=(SHA256SUMS.sig)
+expected=(SHA256SUMS SHA256SUMS.sig papote-server papote-update.sh site.tar.gz latest.json version.json)
 for name in "${expected[@]}"; do fetch "$name"; done
 # Noms des deux .exe : ceux que latest.json donne aux applis (Ploc-…, ou Papote-… pour les anciennes Releases).
 # Forme imposée : <Nom>-setup-<version>.exe / <Nom>-portable-<version>.exe. Tout est revérifié par SHA256SUMS.
@@ -71,13 +77,9 @@ NAME="${BASH_REMATCH[1]}"
 [ "$PORTABLE" = "$NAME-portable-$version.exe" ] || { log "nom de version portable inattendu : $PORTABLE"; exit 1; }
 for name in "$SETUP" "$SETUP.sig" "$PORTABLE" "$PORTABLE.sig"; do fetch "$name"; expected+=("$name"); done
 # Signature des empreintes (tout le reste en découle)
-if [ -s "$PUBKEY" ]; then
-  openssl pkeyutl -verify -pubin -inkey "$PUBKEY" -rawin -in "$work/SHA256SUMS" -sigfile "$work/SHA256SUMS.sig" >/dev/null 2>&1 \
-    || { log "SIGNATURE INVALIDE pour $tag : rien n'est installé"; exit 1; }
-  log "signature vérifiée"
-else
-  log "attention : $PUBKEY absent, Release non vérifiée par signature"
-fi
+openssl pkeyutl -verify -pubin -inkey "$PUBKEY" -rawin -in "$work/SHA256SUMS" -sigfile "$work/SHA256SUMS.sig" >/dev/null 2>&1 \
+  || { log "SIGNATURE INVALIDE pour $tag : rien n'est installé"; exit 1; }
+log "signature vérifiée"
 # Chaque fichier utilisé doit figurer dans SHA256SUMS avec la bonne empreinte. Les fichiers qu'une version
 # plus récente ajouterait sont ignorés : un ancien script ne bloque jamais une nouvelle version.
 for name in "${expected[@]}"; do
