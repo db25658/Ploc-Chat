@@ -1,6 +1,6 @@
 [package]
 name = "papote-server"
-version = "0.4.1"
+version = "0.4.2"
 description = "Serveur Papote : comptes, contacts, présence et relais des messages chiffrés"
 license = "AGPL-3.0-or-later"
 edition = "2021"

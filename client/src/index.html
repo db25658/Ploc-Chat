@@ -1042,7 +1042,7 @@ function playWink(w, container){
 }
 
 /* Version réelle : celle de l'exe (tauri.conf.json), lue au démarrage */
-let APP_VERSION = '0.4.1';
+let APP_VERSION = '0.4.2';
 try { window.__TAURI_INTERNALS__?.invoke('plugin:app|version').then(v => { if (v) APP_VERSION = v; }).catch(() => {}); } catch {}
 /* ======================= Données ======================= */
 const me = {name:'Toi (H) ~ retour en 2006 ~', msg:'Ploc is back !!! :D bisou', status:'online',
