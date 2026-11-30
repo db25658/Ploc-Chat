@@ -458,6 +458,21 @@ code{font:11px Consolas,monospace;background:#f0f0f0;padding:1px 3px}
 html.mobile{zoom:1.2}
 html.mobile .layoutbtn,html.mobile #mShell,html.mobile .splitter,html.mobile #wList>.titlebar .tbtns{display:none!important}
 html.mobile .contact{padding-top:7px;padding-bottom:7px}
+/* le menu : un bouton ☰, qui ouvre toutes les rubriques à plat, en plein écran */
+.mobmenu,.mobclose{display:none}
+html.mobile .me{position:relative}
+html.mobile .mobmenu{display:block;position:absolute;right:6px;top:6px;z-index:2;border:1px solid #8aa5d8;border-radius:4px;background:rgba(255,255,255,.85);font-size:18px;line-height:1;padding:6px 9px;color:#0a3a9a}
+html.mobile .menubar{display:none}
+html.mobile .menubar.mobopen{display:block;position:fixed;inset:0;z-index:60;overflow:auto;background:#fff;padding:0 0 24px}
+html.mobile .menubar.mobopen .mobclose{display:block;position:sticky;top:0;padding:12px 16px;font-weight:bold;background:#eef3fb;border-bottom:1px solid #c5d3ee;color:#0a3a9a}
+html.mobile .menubar.mobopen .menu{display:block;padding:14px 16px 4px;font-weight:bold;color:#0a3a9a;background:none}
+html.mobile .menubar.mobopen .dropdown{display:block!important;position:static;box-shadow:none;border:0;min-width:0;background:none;padding:0}
+html.mobile .menubar.mobopen .dropdown div{padding:11px 22px;font-weight:normal;color:#1b1b1b;border-radius:0}
+html.mobile .menubar.mobopen .dropdown .lbl{padding:8px 22px 2px;color:#777;font-size:.9em}
+html.mobile [data-layout],html.mobile #mAvatar2{display:none!important}
+html.mobile[data-dark] .menubar.mobopen{background:#1e222b}
+html.mobile[data-dark] .menubar.mobopen .dropdown div{color:#e4e6eb}
+html.mobile[data-dark] .menubar.mobopen .mobclose{background:#262b36;color:#c9d6f5;border-color:#3c4456}
 html.mobile .ctab{padding-top:5px;padding-bottom:5px}
 </style>
 </head>
@@ -469,7 +484,7 @@ html.mobile .ctab{padding-top:5px;padding-bottom:5px}
     <div class="titlebar"><span class="ticon" data-brand></span><span class="ttext">Ploc</span>
       <div class="tbtns"><button class="tb min" title="Réduire"></button><button class="tb max" title="Agrandir"></button><button class="tb close" title="Fermer"></button></div></div>
     <div class="wbody">
-      <div class="menubar"><span class="menu" id="mFile">Fichier
+      <div class="menubar"><div class="mobclose" id="mobClose">✕ Fermer</div><span class="menu" id="mFile">Fichier
           <div class="dropdown">
             <div id="mAccount">Mon compte et sécurité…</div>
             <div id="mLogout">Se déconnecter</div>
@@ -542,7 +557,7 @@ html.mobile .ctab{padding-top:5px;padding-bottom:5px}
         <button class="xpbtn h" id="connCancel">Annuler</button>
       </div>
       <div class="listmain" id="listmain" hidden><div class="listcol">
-      <div class="me">
+      <div class="me"><button class="mobmenu" id="mobMenu" type="button" aria-label="Menu">☰</button>
         <div class="frame online" id="meFrame" title="Clique pour changer ton image perso"><div id="meAvatar"></div></div>
         <div class="meinfo">
           <div class="mename" id="meName" title="Clique pour changer ton pseudo"></div>
@@ -1884,6 +1899,14 @@ $('#meMsg').onclick = () => inlineEdit($('#meMsg'), me.msg, v => {
   if (v !== null && v !== me.msg){ me.msg = v; saveProfile({personal_message:v}); }
 });
 $('#meStatus').onchange = e => { me.status = e.target.value; renderMe(); net.wsSend({type:'presence', status:me.status}); };
+
+/* Téléphone : ☰ ouvre le menu à plat ; il se referme dès qu'on a choisi */
+$('#mobMenu').onclick = () => document.querySelector('.menubar').classList.add('mobopen');
+$('#mobClose').onclick = () => document.querySelector('.menubar').classList.remove('mobopen');
+document.querySelector('.menubar').addEventListener('click', e => {
+  const it = e.target.closest('.dropdown div');
+  if (it && !it.classList.contains('lbl')) setTimeout(() => document.querySelector('.menubar').classList.remove('mobopen'), 0);
+});
 
 /* Menu Outils */
 document.querySelectorAll('.menu').forEach(menu => menu.addEventListener('click', e => {

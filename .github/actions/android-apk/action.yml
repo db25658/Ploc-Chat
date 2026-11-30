@@ -39,6 +39,11 @@ runs:
         export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
         npm ci
         npx tauri android init --ci
+        # notre MainActivity (marges sous la barre d'état et au-dessus du clavier)
+        act="$(find src-tauri/gen/android -name MainActivity.kt | head -1)"
+        [ -n "$act" ] || { echo "::error::MainActivity.kt introuvable"; exit 1; }
+        echo "--- MainActivity générée :"; cat "$act"
+        cp android/MainActivity.kt "$act"
         npx tauri android build --apk --target aarch64 armv7 x86_64
 
     - name: Signer
