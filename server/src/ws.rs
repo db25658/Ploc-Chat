@@ -36,11 +36,22 @@ use crate::{auth, db, now, AppState};
 
 pub const STATUSES: &[&str] = &["online", "busy", "away", "offline"];
 const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+/// Événements en attente d'envoi vers une appli : au-delà, elle ne suit pas, on la déconnecte
+/// (ses messages restent en attente sur disque et lui seront remis à la reconnexion).
+const CHANNEL_CAP: usize = 512;
+/// Trames reçues d'une appli : au-delà de ce nombre en une seconde, la connexion est coupée.
+const MAX_FRAMES_PER_SEC: u32 = 40;
+/// Messages en attente (destinataire absent) : par expéditeur vers un destinataire, et au total.
+const MAX_PENDING_PER_SENDER: i64 = 300;
+const MAX_PENDING_PER_RECIPIENT: i64 = 1000;
+const MAX_PENDING_BYTES_PER_RECIPIENT: i64 = 20 * 1024 * 1024;
+/// Reprise des messages en attente : par pages (jamais toute la file en mémoire).
+const FLUSH_PAGE: i64 = 200;
 const MAX_CLIENT_ID: usize = 64;
 
 struct Conn {
     conn_id: u64,
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::Sender<String>,
     status: String,
     /// Empreinte du jeton de session qui a ouvert la connexion (pour la couper à la révocation)
     token_hash: String,
@@ -59,12 +70,12 @@ pub struct Hub {
 }
 
 impl Hub {
-    async fn register(&self, user_id: i64, tx: mpsc::UnboundedSender<String>, status: String, token_hash: String, stop: Arc<Notify>) -> u64 {
+    async fn register(&self, user_id: i64, tx: mpsc::Sender<String>, status: String, token_hash: String, stop: Arc<Notify>) -> u64 {
         let conn_id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let old = self.conns.write().await.insert(user_id, Conn { conn_id, tx, status, token_hash, stop });
         if let Some(old) = old {
             // Connexion depuis un autre endroit : l'ancienne est prévenue puis fermée.
-            let _ = old.tx.send(json!({ "type": "replaced" }).to_string());
+            let _ = old.tx.try_send(json!({ "type": "replaced" }).to_string());
             old.stop.notify_one();
         }
         conn_id
@@ -104,14 +115,36 @@ impl Hub {
         let c = conns.remove(&user_id).expect("présent");
         // L'appli revient à l'écran de connexion ; la lecture s'arrête tout de suite, et le canal
         // (désormais sans émetteur) se vide puis ferme la connexion.
-        let _ = c.tx.send(json!({ "type": "error", "error": "auth" }).to_string());
+        let _ = c.tx.try_send(json!({ "type": "error", "error": "auth" }).to_string());
         c.stop.notify_one();
         true
     }
 
     /// Envoie un événement à un compte s'il est connecté. Renvoie `false` sinon.
     pub async fn send_to(&self, user_id: i64, msg: &Value) -> bool {
-        self.conns.read().await.get(&user_id).is_some_and(|c| c.tx.send(msg.to_string()).is_ok())
+        let full = {
+            let conns = self.conns.read().await;
+            let Some(c) = conns.get(&user_id) else { return false };
+            match c.tx.try_send(msg.to_string()) {
+                Ok(()) => return true,
+                Err(mpsc::error::TrySendError::Full(_)) => c.conn_id,
+                Err(mpsc::error::TrySendError::Closed(_)) => return false,
+            }
+        };
+        // L'appli ne lit plus assez vite : on la coupe plutôt que d'accumuler en mémoire
+        let mut conns = self.conns.write().await;
+        if conns.get(&user_id).is_some_and(|c| c.conn_id == full) {
+            if let Some(c) = conns.remove(&user_id) {
+                c.stop.notify_one();
+            }
+        }
+        false
+    }
+
+    /// Comme `send_to`, mais attend qu'il y ait de la place (reprise des messages en attente).
+    async fn send_to_wait(&self, user_id: i64, msg: &Value) -> bool {
+        let Some(tx) = self.conns.read().await.get(&user_id).map(|c| c.tx.clone()) else { return false };
+        matches!(tokio::time::timeout(Duration::from_secs(10), tx.send(msg.to_string())).await, Ok(Ok(())))
     }
 
     /// Le statut que voient les contacts ("offline" si déconnecté ou en mode « apparaître hors ligne »).
@@ -176,7 +209,7 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
     let token_hash = hello["token"].as_str().map(auth::hash_token).unwrap_or_default();
 
     // 2. Enregistrement : tout ce qui part vers l'appli passe par ce canal
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = mpsc::channel::<String>(CHANNEL_CAP);
     let stop = Arc::new(Notify::new());
     let conn_id = st.hub.register(user_id, tx, status.clone(), token_hash.clone(), stop.clone()).await;
     let writer = tokio::spawn(async move {
@@ -196,6 +229,7 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
     //    session a disparu ou expiré (revérifiée régulièrement)
     let mut revalidate = tokio::time::interval(REVALIDATE_EVERY);
     revalidate.tick().await;
+    let (mut frames, mut window) = (0u32, tokio::time::Instant::now());
     loop {
         tokio::select! {
             _ = stop.notified() => break,
@@ -206,7 +240,18 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
                 }
             }
             msg = stream.next() => match msg {
-                Some(Ok(Message::Text(t))) => handle_message(&st, user_id, &username, t.as_str()).await,
+                Some(Ok(Message::Text(t))) => {
+                    // débit : au-delà de MAX_FRAMES_PER_SEC trames en une seconde, on coupe
+                    if window.elapsed() >= Duration::from_secs(1) {
+                        (frames, window) = (0, tokio::time::Instant::now());
+                    }
+                    frames += 1;
+                    if frames > MAX_FRAMES_PER_SEC {
+                        tracing::warn!("connexion coupée : trop de trames ({username})");
+                        break;
+                    }
+                    handle_message(&st, user_id, &username, t.as_str()).await
+                }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 Some(Ok(_)) => {}
             },
@@ -292,6 +337,26 @@ async fn send_message(st: &AppState, user_id: i64, username: &str, v: &Value) {
         return;
     }
     if !delivered {
+        // Quotas de la file d'attente : par expéditeur, et au total pour le destinataire
+        let mine: Result<(i64,), _> =
+            sqlx::query_as("SELECT COUNT(*) FROM pending_messages WHERE recipient_id = ? AND sender_id = ?")
+                .bind(recipient)
+                .bind(user_id)
+                .fetch_one(&st.db)
+                .await;
+        let all: Result<(i64, i64), _> =
+            sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)), 0) FROM pending_messages WHERE recipient_id = ?")
+                .bind(recipient)
+                .fetch_one(&st.db)
+                .await;
+        match (mine, all) {
+            (Ok((m,)), Ok((n, bytes)))
+                if m < MAX_PENDING_PER_SENDER
+                    && n < MAX_PENDING_PER_RECIPIENT
+                    && bytes + payload.len() as i64 <= MAX_PENDING_BYTES_PER_RECIPIENT => {}
+            (Ok(_), Ok(_)) => return send_error(st, user_id, &id, "quota").await,
+            _ => return send_error(st, user_id, &id, "server").await,
+        }
         let stored = sqlx::query(
             "INSERT INTO pending_messages (recipient_id, sender_id, client_id, payload, sent_at) VALUES (?, ?, ?, ?, ?)",
         )
@@ -312,33 +377,39 @@ async fn send_message(st: &AppState, user_id: i64, username: &str, v: &Value) {
 
 /// Livre les messages reçus pendant l'absence, puis les efface du serveur.
 async fn flush_pending(st: &AppState, user_id: i64) {
-    let rows: Vec<(i64, String, String, String, i64)> = match sqlx::query_as(
-        "SELECT p.id, u.username, p.client_id, p.payload, p.sent_at
-         FROM pending_messages p JOIN users u ON u.id = p.sender_id
-         WHERE p.recipient_id = ? ORDER BY p.id",
-    )
-    .bind(user_id)
-    .fetch_all(&st.db)
-    .await
-    {
-        Ok(rows) => rows,
-        Err(e) => {
-            tracing::error!("lecture des messages en attente : {e}");
-            return;
+    // Par pages : la file n'est jamais chargée en entier, et chaque page n'est effacée qu'une fois
+    // entièrement passée à la connexion.
+    let mut after = 0i64;
+    loop {
+        let rows: Vec<(i64, String, String, String, i64)> = match sqlx::query_as(
+            "SELECT p.id, u.username, p.client_id, p.payload, p.sent_at
+             FROM pending_messages p JOIN users u ON u.id = p.sender_id
+             WHERE p.recipient_id = ? AND p.id > ? ORDER BY p.id LIMIT ?",
+        )
+        .bind(user_id)
+        .bind(after)
+        .bind(FLUSH_PAGE)
+        .fetch_all(&st.db)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::error!("lecture des messages en attente : {e}");
+                return;
+            }
+        };
+        let full_page = rows.len() as i64 == FLUSH_PAGE;
+        let mut last_delivered = None;
+        for (id, from, client_id, payload, sent_at) in rows {
+            let event = json!({
+                "type": "message", "from": from, "id": client_id, "payload": payload, "sent_at": sent_at, "queued": true,
+            });
+            if !st.hub.send_to_wait(user_id, &event).await {
+                break;
+            }
+            last_delivered = Some(id);
         }
-    };
-
-    let mut last_delivered = None;
-    for (id, from, client_id, payload, sent_at) in rows {
-        let event = json!({
-            "type": "message", "from": from, "id": client_id, "payload": payload, "sent_at": sent_at, "queued": true,
-        });
-        if !st.hub.send_to(user_id, &event).await {
-            break;
-        }
-        last_delivered = Some(id);
-    }
-    if let Some(last) = last_delivered {
+        let Some(last) = last_delivered else { return };
         let deleted = sqlx::query("DELETE FROM pending_messages WHERE recipient_id = ? AND id <= ?")
             .bind(user_id)
             .bind(last)
@@ -346,6 +417,11 @@ async fn flush_pending(st: &AppState, user_id: i64) {
             .await;
         if let Err(e) = deleted {
             tracing::error!("suppression des messages livrés : {e}");
+            return;
         }
+        if !full_page {
+            return;
+        }
+        after = last;
     }
 }

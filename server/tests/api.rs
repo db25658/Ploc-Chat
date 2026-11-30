@@ -730,3 +730,54 @@ async fn revocation_coupe_le_websocket() {
     }).await;
     assert!(got.is_err(), "message relayé par une connexion remplacée");
 }
+
+/// Audit F04 : messages en attente bornés par expéditeur, et débit des trames limité.
+#[tokio::test]
+async fn quotas_et_debit() {
+    let host = spawn_server().await;
+    let c = Client::new();
+    let api = |p: &str| format!("http://{host}{p}");
+    let alice = token_for(&c, &host, "alice").await;
+    let bob = token_for(&c, &host, "bob").await;
+    c.post(api("/api/contacts")).bearer_auth(&alice).json(&json!({ "username": "bob" })).send().await.unwrap();
+    c.post(api("/api/contacts/alice/accept")).bearer_auth(&bob).send().await.unwrap();
+
+    // Bob est absent : Alice remplit sa file. Au-delà du quota, refus explicite.
+    let mut ws_a = ws_connect(&host, &alice).await;
+    let (mut ok, mut refused) = (0, 0);
+    for i in 0..320 {
+        ws_send(&mut ws_a, json!({ "type": "send", "to": "bob", "id": format!("m{i}"), "payload": "x" })).await;
+        // au rythme permis (pas de rafale)
+        let r = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let m = ws_a.next().await.unwrap().unwrap();
+                if let Message::Text(t) = m {
+                    let v: Value = serde_json::from_str(t.as_str()).unwrap();
+                    if v["type"] == "sent" || v["type"] == "send_error" { return v; }
+                }
+            }
+        }).await.unwrap();
+        if r["type"] == "sent" { ok += 1 } else { assert_eq!(r["error"], "quota"); refused += 1 }
+        if i % 30 == 29 { tokio::time::sleep(Duration::from_millis(1000)).await; }
+    }
+    assert_eq!((ok, refused), (300, 20), "quota par expéditeur");
+
+    // Bob revient : il reçoit bien les 300, par pages
+    let mut ws_b = ws_connect(&host, &bob).await;
+    let mut n = 0;
+    while n < 300 { recv_type(&mut ws_b, "message").await; n += 1; }
+
+    // Rafale de trames : la connexion est coupée
+    for i in 0..200 {
+        if ws_a.send(Message::Text(json!({ "type": "ping", "n": i }).to_string().into())).await.is_err() { break; }
+    }
+    let closed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws_a.next().await {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return true,
+                _ => {}
+            }
+        }
+    }).await;
+    assert_eq!(closed, Ok(true), "rafale tolérée");
+}
