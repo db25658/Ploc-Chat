@@ -193,10 +193,17 @@ fn close_chat_windows() {}
 async fn update_check() -> Result<Option<serde_json::Value>, String> {
     Ok(None)
 }
+/// Adresse fixe de la dernière APK (Release GitHub du projet, signée et listée dans SHA256SUMS)
+#[cfg(mobile)]
+const APK_URL: &str = "https://github.com/db25658/Ploc-Chat/releases/latest/download/Ploc-android.apk";
+
+/// Android : ouvre le téléchargement de la nouvelle APK dans le navigateur ; Android l'installe
+/// par-dessus (même signature : données gardées). Aucune autre adresse ne peut être ouverte.
 #[cfg(mobile)]
 #[tauri::command]
-async fn update_install() -> Result<(), String> {
-    Err("Sur Android, la mise à jour se télécharge sur ploc.chat.".into())
+async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_url(APK_URL, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -210,6 +217,7 @@ pub fn run() {
 #[cfg(mobile)]
 fn mobile_run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Clés de chiffrement : dans le dossier privé de l'appli (inaccessible aux autres applis)
             let e2e_dir = app.path().app_data_dir()?.join("e2e");

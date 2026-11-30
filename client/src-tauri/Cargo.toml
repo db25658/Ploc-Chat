@@ -1,6 +1,6 @@
 [package]
 name = "papote"
-version = "0.4.8"
+version = "0.4.9"
 description = "Ploc : la messagerie de 2006, refaite pour aujourd'hui"
 license = "AGPL-3.0-or-later"
 edition = "2021"
@@ -24,3 +24,7 @@ papote-e2e = { path = "../../crypto" }
 # PC seulement : sur Android, la mise à jour se télécharge depuis ploc.chat.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2.14"
+
+# Android : ouvrir le lien de la nouvelle APK dans le navigateur du téléphone (mise à jour)
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-opener = "2"
