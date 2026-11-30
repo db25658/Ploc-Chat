@@ -42,7 +42,9 @@ pub async fn list(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<
         if status == "accepted" {
             // Quelqu'un qui m'a bloqué m'apparaît toujours hors ligne
             let status = if db::is_blocked(&st.db, id, user.id).await? { "offline".into() } else { st.hub.visible_status(id).await };
+            let last_seen = if status == "offline" { db::last_seen_for(&st.db, user.id, id).await? } else { None };
             contacts.push(json!({
+                "last_seen": last_seen,
                 "username": username,
                 "display_name": display_name,
                 "personal_message": personal_message,

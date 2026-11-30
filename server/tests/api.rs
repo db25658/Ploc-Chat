@@ -629,3 +629,50 @@ async fn inscriptions_limitees_par_ip() {
     // Une autre IP n'est pas concernée ; seule la dernière adresse de l'en-tête compte
     assert_eq!(reg("ailleurs".into(), "203.0.113.7, 198.51.100.2").await.unwrap().status(), 201);
 }
+
+#[tokio::test]
+async fn vu_pour_la_derniere_fois() {
+    let host = spawn_server().await;
+    let c = Client::new();
+    let api = |p: &str| format!("http://{host}{p}");
+    let alice = token_for(&c, &host, "alice").await;
+    let bob = token_for(&c, &host, "bob").await;
+    c.post(api("/api/contacts")).bearer_auth(&alice).json(&json!({ "username": "bob" })).send().await.unwrap();
+    c.post(api("/api/contacts/alice/accept")).bearer_auth(&bob).send().await.unwrap();
+    let mut ws_a = ws_connect(&host, &alice).await;
+
+    // Bob se connecte puis part : Alice reçoit « hors ligne » avec l'heure
+    let ws_b = ws_connect(&host, &bob).await;
+    loop {
+        let p = recv_type(&mut ws_a, "presence").await;
+        if p["user"] == "bob" && p["status"] != "offline" { break; }
+    }
+    drop(ws_b);
+    let p = loop {
+        let p = recv_type(&mut ws_a, "presence").await;
+        if p["user"] == "bob" && p["status"] == "offline" { break p; }
+    };
+    let seen = p["last_seen"].as_i64().expect("heure de départ");
+    assert!(seen > 1_700_000_000);
+    let list: Value = c.get(api("/api/contacts")).bearer_auth(&alice).send().await.unwrap().json().await.unwrap();
+    assert_eq!(list["contacts"][0]["last_seen"].as_i64(), Some(seen));
+
+    // Bob le cache : Alice ne le voit plus
+    c.put(api("/api/me")).bearer_auth(&bob).json(&json!({ "show_last_seen": false })).send().await.unwrap();
+    let me: Value = c.get(api("/api/me")).bearer_auth(&bob).send().await.unwrap().json().await.unwrap();
+    assert_eq!(me["show_last_seen"], false);
+    let list: Value = c.get(api("/api/contacts")).bearer_auth(&alice).send().await.unwrap().json().await.unwrap();
+    assert!(list["contacts"][0]["last_seen"].is_null());
+
+    // Réciproque : Bob le remontre, Alice cache le sien -> elle ne voit plus celui de Bob
+    c.put(api("/api/me")).bearer_auth(&bob).json(&json!({ "show_last_seen": true })).send().await.unwrap();
+    c.put(api("/api/me")).bearer_auth(&alice).json(&json!({ "show_last_seen": false })).send().await.unwrap();
+    let list: Value = c.get(api("/api/contacts")).bearer_auth(&alice).send().await.unwrap().json().await.unwrap();
+    assert!(list["contacts"][0]["last_seen"].is_null());
+    c.put(api("/api/me")).bearer_auth(&alice).json(&json!({ "show_last_seen": true })).send().await.unwrap();
+
+    // Bob bloque Alice : plus rien
+    c.post(api("/api/blocks/alice")).bearer_auth(&bob).send().await.unwrap();
+    let list: Value = c.get(api("/api/contacts")).bearer_auth(&alice).send().await.unwrap().json().await.unwrap();
+    assert!(list["contacts"][0]["last_seen"].is_null());
+}
