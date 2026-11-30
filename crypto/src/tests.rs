@@ -113,11 +113,19 @@ fn nouvel_appareil_cle_changee_et_resync() {
     let mut bob2 = Device::open(&t.0.join("b2"), "bob").unwrap();
     let old = alice.encrypt("bob", b"perdu").unwrap();
     let Received::UnknownSession { group: Some(_g) } = bob2.receive("alice", "m", &old).unwrap() else { panic!("groupe attendu") };
-    // Resync : Alice oublie la session, en recrée une ; la clé de Bob a changé et c'est signalé
+    // Resync : Alice oublie la session et veut en recréer une. La clé de Bob a changé : tout est
+    // bloqué (rien n'est chiffré pour la nouvelle clé) tant qu'Alice ne l'a pas approuvée.
     alice.reset("bob").unwrap();
     assert!(!alice.has_session("bob").unwrap());
-    let (w2, changed) = alice.start_session("bob", &kp(&bob2)).unwrap();
-    assert!(changed, "le changement de clé doit être signalé");
+    let ancienne = alice.peer_fingerprint("bob").unwrap();
+    let r = alice.start_session("bob", &kp(&bob2));
+    assert!(matches!(r, Err(Error::Msg(ref m)) if m == KEY_CHANGED), "clé changée : session refusée");
+    assert!(alice.encrypt("bob", b"x").is_err());
+    assert_eq!(alice.peer_fingerprint("bob").unwrap(), ancienne, "l'ancienne empreinte est conservée");
+    assert_eq!(alice.peer_status("bob").unwrap()["pending"], json!(bob2.fingerprint()));
+    // Alice vérifie et approuve : la conversation repart avec la nouvelle clé
+    assert_eq!(alice.approve_key("bob").unwrap(), Some(bob2.fingerprint()));
+    let (w2, _) = alice.start_session("bob", &kp(&bob2)).unwrap();
     bob2.receive("alice", "w", &w2).unwrap();
     let m = alice.encrypt("bob", b"de nouveau").unwrap();
     assert_eq!(bob2.receive("alice", "m", &m).unwrap(), Received::Message(b"de nouveau".to_vec()));
@@ -151,24 +159,25 @@ fn api_json_et_chemins() {
 
 #[test]
 fn resync_cible_le_seul_groupe_illisible() {
-    // Bob a deux sessions avec Alice : celle qu'il a créée, et celle d'Alice. Il change d'appareil.
+    // Alice et Bob ont chacun créé une session (création simultanée) : deux groupes. Bob a perdu sa copie
+    // du groupe d'Alice (le prioritaire).
     let t = Tmp::new("cible");
     let mut alice = Device::open(&t.0.join("a"), "alice").unwrap();
     let mut bob = Device::open(&t.0.join("b"), "bob").unwrap();
     let (wa, _) = alice.start_session("bob", &kp(&bob)).unwrap();
+    let (wb, _) = bob.start_session("alice", &kp(&alice)).unwrap();
     bob.receive("alice", "w", &wa).unwrap();
-    let mut bob2 = Device::open(&t.0.join("b2"), "bob").unwrap();
-    // Le nouvel appareil de Bob écrit en premier : nouveau groupe créé par Bob, qu'Alice rejoint
-    let (wb, _) = bob2.start_session("alice", &kp(&alice)).unwrap();
-    assert!(matches!(alice.receive("bob", "w", &wb).unwrap(), Received::Joined { .. }));
-    // Alice continue d'envoyer dans l'ancien groupe (créé par « alice », prioritaire) : illisible pour bob2
+    alice.receive("bob", "w", &wb).unwrap();
+    let ga = alice.send_group("bob").unwrap().unwrap();
+    bob.reset_group("alice", ga.as_slice()).unwrap();
+    // Alice envoie dans ce groupe : illisible pour Bob, qui le lui désigne
     let m = alice.encrypt("bob", b"perdu").unwrap();
-    let Received::UnknownSession { group: Some(g) } = bob2.receive("alice", "m", &m).unwrap() else { panic!() };
-    // Alice oublie CE groupe seulement : elle bascule aussitôt sur celui de bob2, sans nouveau KeyPackage
+    let Received::UnknownSession { group: Some(g) } = bob.receive("alice", "m", &m).unwrap() else { panic!() };
+    // Alice oublie CE groupe seulement : elle bascule aussitôt sur celui de Bob, sans nouveau KeyPackage
     alice.reset_group("bob", &g).unwrap();
     assert!(alice.has_session("bob").unwrap());
     let m = alice.encrypt("bob", b"ok").unwrap();
-    assert_eq!(bob2.receive("alice", "m", &m).unwrap(), Received::Message(b"ok".to_vec()));
+    assert_eq!(bob.receive("alice", "m", &m).unwrap(), Received::Message(b"ok".to_vec()));
     // Un groupe d'une autre conversation n'est jamais effacé par ce biais
     let mut carol = Device::open(&t.0.join("c"), "carol").unwrap();
     let (wc, _) = alice.start_session("carol", &kp(&carol)).unwrap();
@@ -194,10 +203,17 @@ fn nouvelle_empreinte_force_de_nouvelles_sessions() {
     drop(alice);
     let mut alice = Device::open(&t.0.join("a"), "alice").unwrap();
     assert_eq!(alice.fingerprint(), fp);
-    // Nouvelle session : Bob voit le changement de clé, et la conversation repart
+    // Nouvelle session : Bob voit le changement de clé et refuse le groupe tant qu'il n'a pas approuvé
     bob.reset("alice").unwrap();
     let (w, _) = alice.start_session("bob", &kp(&bob)).unwrap();
-    assert_eq!(bob.receive("alice", "w", &w).unwrap(), Received::Joined { key_changed: true });
+    assert_eq!(bob.receive("alice", "w", &w).unwrap(), Received::KeyChanged);
+    assert_eq!(bob.peer_fingerprint("alice").unwrap(), Some(avant), "ancienne clé conservée");
+    assert!(bob.encrypt("alice", b"x").is_err(), "envoi bloqué");
+    // Bob approuve ; Alice relance une session (son Welcome précédent a été refusé)
+    assert_eq!(bob.approve_key("alice").unwrap(), Some(alice.fingerprint()));
+    alice.reset("bob").unwrap();
+    let (w, _) = alice.start_session("bob", &kp(&bob)).unwrap();
+    assert_eq!(bob.receive("alice", "w", &w).unwrap(), Received::Joined { key_changed: false });
     let m = alice.encrypt("bob", b"nouvelle cle").unwrap();
     assert_eq!(bob.receive("alice", "m", &m).unwrap(), Received::Message(b"nouvelle cle".to_vec()));
     assert_eq!(bob.peer_fingerprint("alice").unwrap(), Some(alice.fingerprint()));
@@ -220,4 +236,65 @@ fn notes_a_soi_meme_persistantes() {
     assert_eq!(l[1]["text"], "rappeler mamie ✓");
     e.call("notes_clear", &json!({})).unwrap();
     assert_eq!(e.call("notes_list", &json!({})).unwrap().as_array().unwrap().len(), 0);
+}
+
+/// Audit F02 : une nouvelle clé ne passe jamais sans approbation explicite ; refus possible.
+#[test]
+fn cle_changee_bloquee_jusqu_a_approbation() {
+    let t = Tmp::new("f02");
+    let mut alice = Device::open(&t.0.join("a"), "alice").unwrap();
+    let bob = Device::open(&t.0.join("b"), "bob").unwrap();
+    let (w, _) = alice.start_session("bob", &kp(&bob)).unwrap();
+    let _ = w;
+    let fp = bob.fingerprint();
+    // Un « Bob » présentant une autre clé (serveur menteur, ou réinstallation)
+    let faux = Device::open(&t.0.join("x"), "bob").unwrap();
+    assert!(alice.check_key_package("bob", &kp(&faux)).unwrap(), "changement détecté");
+    assert!(alice.encrypt("bob", b"secret").is_err(), "aucun message chiffré pendant l'attente");
+    let st = alice.peer_status("bob").unwrap();
+    assert_eq!((st["peer"].clone(), st["pending"].clone(), st["verified"].clone()), (json!(fp), json!(faux.fingerprint()), json!(false)));
+    // Refus : on garde l'ancienne clé, et l'envoi reprend sur la session existante
+    alice.reject_key("bob").unwrap();
+    assert!(alice.encrypt("bob", b"ok").is_ok());
+    assert_eq!(alice.peer_fingerprint("bob").unwrap(), Some(fp.clone()));
+    // Vérifié de vive voix
+    alice.set_verified("bob", true).unwrap();
+    assert_eq!(alice.peer_status("bob").unwrap()["verified"], json!(true));
+    // Nouveau changement puis approbation : la vérification tombe (nouvelle clé jamais comparée)
+    assert!(alice.check_key_package("bob", &kp(&faux)).unwrap());
+    alice.approve_key("bob").unwrap();
+    let st = alice.peer_status("bob").unwrap();
+    assert_eq!((st["peer"].clone(), st["verified"].clone()), (json!(faux.fingerprint()), json!(false)));
+    assert!(!alice.has_session("bob").unwrap(), "anciennes sessions oubliées");
+}
+
+/// Audit F05 : demandes de réinitialisation signées, pour ce destinataire, récentes, jamais rejouées.
+#[test]
+fn controles_signes_et_anti_rejeu() {
+    let t = Tmp::new("f05");
+    let mut alice = Device::open(&t.0.join("a"), "alice").unwrap();
+    let mut bob = Device::open(&t.0.join("b"), "bob").unwrap();
+    let carol = Device::open(&t.0.join("c"), "carol").unwrap();
+    let (w, _) = alice.start_session("bob", &kp(&bob)).unwrap();
+    bob.receive("alice", "w", &w).unwrap();
+    let c = alice.sign_control("bob", "abcd", "renew").unwrap();
+    let (ts, n, s) = (c["ts"].as_i64().unwrap(), B64.decode(c["n"].as_str().unwrap()).unwrap(), B64.decode(c["s"].as_str().unwrap()).unwrap());
+    // Modifié (groupe, motif, horodatage) : refusé
+    assert!(!bob.verify_control("alice", "ffff", "renew", ts, &n, &s).unwrap());
+    assert!(!bob.verify_control("alice", "abcd", "", ts, &n, &s).unwrap());
+    assert!(!bob.verify_control("alice", "abcd", "renew", ts + 1, &n, &s).unwrap());
+    // Valide une fois, puis rejeu refusé
+    assert!(bob.verify_control("alice", "abcd", "renew", ts, &n, &s).unwrap());
+    assert!(!bob.verify_control("alice", "abcd", "renew", ts, &n, &s).unwrap(), "rejeu");
+    // Signé par quelqu'un d'autre que la clé approuvée d'Alice (ou pas pour moi) : refusé
+    let faux = Device::open(&t.0.join("x"), "alice").unwrap();
+    let f = faux.sign_control("bob", "abcd", "renew").unwrap();
+    assert!(!bob.verify_control("alice", "abcd", "renew", f["ts"].as_i64().unwrap(), &B64.decode(f["n"].as_str().unwrap()).unwrap(), &B64.decode(f["s"].as_str().unwrap()).unwrap()).unwrap());
+    let pour_carol = alice.sign_control("carol", "abcd", "renew").unwrap();
+    assert!(!bob.verify_control("alice", "abcd", "renew", pour_carol["ts"].as_i64().unwrap(), &B64.decode(pour_carol["n"].as_str().unwrap()).unwrap(), &B64.decode(pour_carol["s"].as_str().unwrap()).unwrap()).unwrap());
+    // Trop ancien : refusé
+    let vieux = now() - 3600;
+    let sig = alice.signer.sign(&Device::control_bytes("alice", "bob", "abcd", "renew", vieux, &[7u8; 16])).unwrap();
+    assert!(!bob.verify_control("alice", "abcd", "renew", vieux, &[7u8; 16], &sig).unwrap());
+    let _ = carol;
 }

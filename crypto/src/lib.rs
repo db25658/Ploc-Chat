@@ -22,13 +22,18 @@ use openmls::prelude::{tls_codec::*, *};
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, Connection, SqliteStorageProvider};
-use openmls_traits::OpenMlsProvider;
+use openmls_traits::{crypto::OpenMlsCrypto, random::OpenMlsRand, signatures::Signer, OpenMlsProvider};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 const MAX_PLAINTEXT: usize = 48 * 1024;
+/// Message de contrôle (réinitialisation de session) : validité, et préfixe de ce qui est signé
+const CONTROL_MAX_AGE_SECS: i64 = 10 * 60;
+const CONTROL_DOMAIN: &[u8] = b"ploc-control-v1";
+/// Erreur renvoyée à l'interface quand la clé d'un contact a changé et n'est pas encore approuvée
+pub const KEY_CHANGED: &str = "key_changed";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -159,8 +164,21 @@ impl Device {
              CREATE TABLE IF NOT EXISTS papote_peers (username TEXT PRIMARY KEY, sig_public BLOB NOT NULL, first_seen INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS papote_sessions (group_id BLOB PRIMARY KEY, peer TEXT NOT NULL, creator TEXT NOT NULL, created_at INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS papote_sessions_peer ON papote_sessions (peer);
-             CREATE TABLE IF NOT EXISTS papote_notes (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL, font TEXT NOT NULL DEFAULT '{}');",
+             CREATE TABLE IF NOT EXISTS papote_notes (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL, font TEXT NOT NULL DEFAULT '{}');
+             CREATE TABLE IF NOT EXISTS papote_control_nonces (peer TEXT NOT NULL, nonce BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (peer, nonce));",
         )?;
+        // Colonnes ajoutées (audit F02) : clé proposée en attente d'approbation, et empreinte vérifiée
+        let cols: Vec<String> = {
+            let mut st = meta.prepare("SELECT name FROM pragma_table_info('papote_peers')")?;
+            let rows = st.query_map([], |r| r.get(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+            rows
+        };
+        if !cols.iter().any(|c| c == "pending") {
+            meta.execute_batch("ALTER TABLE papote_peers ADD COLUMN pending BLOB")?;
+        }
+        if !cols.iter().any(|c| c == "verified") {
+            meta.execute_batch("ALTER TABLE papote_peers ADD COLUMN verified INTEGER NOT NULL DEFAULT 0")?;
+        }
 
         let existing: Option<(String, Vec<u8>)> = meta
             .query_row("SELECT username, sig_public FROM papote_identity WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -213,7 +231,9 @@ impl Device {
         Ok((list, lr))
     }
 
-    /// Épingle la clé d'un contact au premier contact. Renvoie `true` si elle a CHANGÉ depuis.
+    /// Épingle la clé d'un contact au premier contact (confiance au premier usage). Renvoie `true` si la
+    /// clé présentée DIFFÈRE de la clé approuvée : elle est alors mise de côté (« en attente ») et la clé
+    /// approuvée n'est jamais remplacée sans `approve_key` (décision explicite de l'utilisateur).
     fn pin(&self, peer: &str, sig: &[u8]) -> Result<bool> {
         let known: Option<Vec<u8>> = self
             .meta
@@ -222,7 +242,7 @@ impl Device {
         match known {
             Some(k) if k == sig => Ok(false),
             Some(_) => {
-                self.meta.execute("UPDATE papote_peers SET sig_public = ?2, first_seen = ?3 WHERE username = ?1", params![peer, sig, now()])?;
+                self.meta.execute("UPDATE papote_peers SET pending = ?2 WHERE username = ?1", params![peer, sig])?;
                 Ok(true)
             }
             None => {
@@ -230,6 +250,104 @@ impl Device {
                 Ok(false)
             }
         }
+    }
+
+    /// Une nouvelle clé de ce contact attend-elle une approbation ?
+    fn key_pending(&self, peer: &str) -> Result<bool> {
+        let p: Option<Option<Vec<u8>>> =
+            self.meta.query_row("SELECT pending FROM papote_peers WHERE username = ?1", [peer], |r| r.get(0)).optional()?;
+        Ok(matches!(p, Some(Some(_))))
+    }
+
+    /// L'utilisateur a vérifié la nouvelle empreinte et l'accepte : elle devient la clé approuvée (non
+    /// « vérifiée » tant qu'il ne l'a pas comparée), et les anciennes sessions sont oubliées.
+    pub fn approve_key(&mut self, peer: &str) -> Result<Option<String>> {
+        let p: Option<Option<Vec<u8>>> =
+            self.meta.query_row("SELECT pending FROM papote_peers WHERE username = ?1", [peer], |r| r.get(0)).optional()?;
+        let Some(Some(new)) = p else { return Ok(None) };
+        self.meta.execute(
+            "UPDATE papote_peers SET sig_public = ?2, pending = NULL, verified = 0, first_seen = ?3 WHERE username = ?1",
+            params![peer, new, now()],
+        )?;
+        self.reset(peer)?;
+        Ok(Some(fingerprint(&new)))
+    }
+
+    /// Refuse la clé proposée (l'utilisateur ne fait pas confiance) : rien ne change.
+    pub fn reject_key(&self, peer: &str) -> Result<()> {
+        self.meta.execute("UPDATE papote_peers SET pending = NULL WHERE username = ?1", [peer])?;
+        Ok(())
+    }
+
+    /// L'utilisateur a comparé les empreintes de vive voix (ou annule cette vérification).
+    pub fn set_verified(&self, peer: &str, verified: bool) -> Result<()> {
+        self.meta.execute("UPDATE papote_peers SET verified = ?2 WHERE username = ?1", params![peer, verified as i64])?;
+        Ok(())
+    }
+
+    /// État de confiance d'un contact : empreinte approuvée, empreinte en attente, vérifiée ou non.
+    pub fn peer_status(&self, peer: &str) -> Result<Value> {
+        let row: Option<(Vec<u8>, Option<Vec<u8>>, i64)> = self
+            .meta
+            .query_row("SELECT sig_public, pending, verified FROM papote_peers WHERE username = ?1", [peer], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        Ok(match row {
+            None => json!({ "peer": null, "pending": null, "verified": false }),
+            Some((k, p, v)) => json!({ "peer": fingerprint(&k), "pending": p.map(|p| fingerprint(&p)), "verified": v != 0 }),
+        })
+    }
+
+    /// Vérifie un KeyPackage du contact sans ouvrir de session : sert à détecter qu'il a changé de clé
+    /// (réinstallation, nouvel appareil). Renvoie `true` si sa clé diffère de la clé approuvée.
+    pub fn check_key_package(&self, peer: &str, key_package: &[u8]) -> Result<bool> {
+        let kp = KeyPackageIn::tls_deserialize_exact(key_package).map_err(e("KeyPackage illisible"))?;
+        let kp = kp.validate(self.provider.crypto(), ProtocolVersion::Mls10).map_err(e("KeyPackage invalide"))?;
+        if identity_of(kp.leaf_node().credential())? != peer {
+            return Err(err("le KeyPackage reçu n'appartient pas à ce contact"));
+        }
+        self.pin(peer, kp.leaf_node().signature_key().as_slice())
+    }
+
+    // ---------- messages de contrôle signés (audit F05) ----------
+    // Une demande de réinitialisation (« oublie ce groupe », « je renouvelle la session ») est signée avec
+    // la clé d'identité de l'expéditeur, et n'est suivie que si elle vérifie avec la clé APPROUVÉE de ce
+    // contact, qu'elle lui est bien adressée, récente, et jamais vue (anti-rejeu).
+
+    fn control_bytes(from: &str, to: &str, group: &str, why: &str, ts: i64, nonce: &[u8]) -> Vec<u8> {
+        let mut b = CONTROL_DOMAIN.to_vec();
+        for part in [from.as_bytes(), to.as_bytes(), group.as_bytes(), why.as_bytes(), ts.to_string().as_bytes(), nonce] {
+            b.push(0);
+            b.extend_from_slice(part);
+        }
+        b
+    }
+
+    pub fn sign_control(&self, peer: &str, group: &str, why: &str) -> Result<Value> {
+        let ts = now();
+        let nonce = self.provider.rand().random_vec(16).map_err(e("aléa"))?;
+        let sig = self.signer.sign(&Self::control_bytes(&self.me, peer, group, why, ts, &nonce)).map_err(e("signature"))?;
+        Ok(json!({ "ts": ts, "n": B64.encode(nonce), "s": B64.encode(sig) }))
+    }
+
+    pub fn verify_control(&self, peer: &str, group: &str, why: &str, ts: i64, nonce: &[u8], sig: &[u8]) -> Result<bool> {
+        if (now() - ts).abs() > CONTROL_MAX_AGE_SECS || nonce.len() != 16 {
+            return Ok(false);
+        }
+        let key: Option<Vec<u8>> =
+            self.meta.query_row("SELECT sig_public FROM papote_peers WHERE username = ?1", [peer], |r| r.get(0)).optional()?;
+        let Some(key) = key else { return Ok(false) };
+        let msg = Self::control_bytes(peer, &self.me, group, why, ts, nonce);
+        if self.provider.crypto().verify_signature(CIPHERSUITE.signature_algorithm(), &msg, &key, sig).is_err() {
+            return Ok(false);
+        }
+        self.meta.execute("DELETE FROM papote_control_nonces WHERE at < ?1", [now() - 2 * CONTROL_MAX_AGE_SECS])?;
+        let fresh = self.meta.execute(
+            "INSERT OR IGNORE INTO papote_control_nonces (peer, nonce, at) VALUES (?1, ?2, ?3)",
+            params![peer, nonce, now()],
+        )?;
+        Ok(fresh == 1)
     }
 
     pub fn peer_fingerprint(&self, peer: &str) -> Result<Option<String>> {
@@ -264,6 +382,7 @@ impl Device {
 
     /// Ouvre une session avec un contact à partir de son KeyPackage (récupéré sur le serveur).
     /// Renvoie le message Welcome à lui envoyer, et si sa clé a changé depuis la dernière fois.
+    /// Si la clé du contact a changé (non approuvée), aucune session n'est ouverte : `KEY_CHANGED`.
     pub fn start_session(&mut self, peer: &str, key_package: &[u8]) -> Result<(Vec<u8>, bool)> {
         let kp = KeyPackageIn::tls_deserialize_exact(key_package).map_err(e("KeyPackage illisible"))?;
         let kp = kp.validate(self.provider.crypto(), ProtocolVersion::Mls10).map_err(e("KeyPackage invalide"))?;
@@ -274,7 +393,10 @@ impl Device {
         if kp.ciphersuite() != CIPHERSUITE {
             return Err(err("suite cryptographique inattendue"));
         }
-        let changed = self.pin(peer, kp.leaf_node().signature_key().as_slice())?;
+        if self.pin(peer, kp.leaf_node().signature_key().as_slice())? || self.key_pending(peer)? {
+            return Err(err(KEY_CHANGED));
+        }
+        let changed = false;
 
         let create = MlsGroupCreateConfig::builder()
             .ciphersuite(CIPHERSUITE)
@@ -298,6 +420,9 @@ impl Device {
     pub fn encrypt(&mut self, peer: &str, plaintext: &[u8]) -> Result<Vec<u8>> {
         if plaintext.len() > MAX_PLAINTEXT {
             return Err(err("message trop long"));
+        }
+        if self.key_pending(peer)? {
+            return Err(err(KEY_CHANGED));
         }
         let gid = self.send_group(peer)?.ok_or_else(|| err("pas de session"))?;
         let mut group = self.load_group(&gid)?;
@@ -334,7 +459,13 @@ impl Device {
             let _ = g.delete(self.provider.storage());
             return Err(err("Welcome refusé : le groupe ne correspond pas à cette conversation"));
         }
-        let changed = self.pin(peer, &others[0].1)?;
+        if self.pin(peer, &others[0].1)? {
+            // Nouvelle clé non approuvée : on ne rejoint pas ce groupe (il sera recréé après approbation)
+            let mut g = group;
+            let _ = g.delete(self.provider.storage());
+            return Ok(Received::KeyChanged);
+        }
+        let changed = false;
         self.meta.execute(
             "INSERT OR IGNORE INTO papote_sessions (group_id, peer, creator, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![group.group_id().as_slice(), peer, peer, now_nanos()],
@@ -472,6 +603,8 @@ pub enum Received {
     UnknownSession { group: Option<Vec<u8>> },
     /// Message qu'on ne peut pas déchiffrer (trop vieux, rejoué…)
     Unreadable,
+    /// Le contact présente une nouvelle clé, pas encore approuvée : rien n'a été accepté
+    KeyChanged,
     Ignored,
 }
 
@@ -489,6 +622,10 @@ pub struct E2e {
     device: Option<Device>,
 }
 
+/// Champ texte facultatif (vide si absent), limité pour rester raisonnable.
+fn opt(a: &Value, k: &str) -> String {
+    a[k].as_str().unwrap_or_default().chars().take(256).collect()
+}
 fn arg<'a>(a: &'a Value, k: &str) -> Result<&'a str> {
     a[k].as_str().ok_or_else(|| err(format!("paramètre manquant : {k}")))
 }
@@ -541,6 +678,7 @@ impl E2e {
                     }
                     Received::UnknownSession { group } => json!({ "kind": "unknown_session", "group": group.map(hex::encode) }),
                     Received::Unreadable => json!({ "kind": "unreadable" }),
+                    Received::KeyChanged => json!({ "kind": "key_changed" }),
                     Received::Ignored => json!({ "kind": "ignored" }),
                 }
             }
@@ -565,6 +703,29 @@ impl E2e {
                 let g = hex::decode(arg(a, "group")?).map_err(|_| err("groupe invalide"))?;
                 self.dev()?.reset_group(arg(a, "peer")?, &g)?;
                 json!(null)
+            }
+            "approve_key" => json!({ "fingerprint": self.dev()?.approve_key(arg(a, "peer")?)? }),
+            "reject_key" => {
+                self.dev()?.reject_key(arg(a, "peer")?)?;
+                json!(null)
+            }
+            "set_verified" => {
+                self.dev()?.set_verified(arg(a, "peer")?, a["verified"].as_bool().unwrap_or(false))?;
+                json!(null)
+            }
+            "peer_status" => self.dev()?.peer_status(arg(a, "peer")?)?,
+            "check_key_package" => {
+                json!({ "key_changed": self.dev()?.check_key_package(arg(a, "peer")?, &b64d(arg(a, "key_package")?)?)? })
+            }
+            "control_sign" => {
+                let (peer, group, why) = (arg(a, "peer")?.to_string(), opt(a, "group"), opt(a, "why"));
+                self.dev()?.sign_control(&peer, &group, &why)?
+            }
+            "control_verify" => {
+                let (peer, group, why) = (arg(a, "peer")?.to_string(), opt(a, "group"), opt(a, "why"));
+                let ts = a["ts"].as_i64().ok_or_else(|| err("ts manquant"))?;
+                let (n, s) = (b64d(arg(a, "n")?)?, b64d(arg(a, "s")?)?);
+                json!(self.dev()?.verify_control(&peer, &group, &why, ts, &n, &s)?)
             }
             "fingerprints" => {
                 let peer = arg(a, "peer")?.to_string();
