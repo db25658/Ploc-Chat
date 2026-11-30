@@ -217,6 +217,7 @@
         <div class="msg"><div class="who"><b>Papote 0.3.10</b> dit :</div><div class="say">Plus solide face aux robots : inscriptions et tentatives de connexion limitées par adresse, et mises à jour du serveur signées.</div></div>
         <div class="sys">⚡ Papote devient Ploc ! Même appli, mêmes contacts, mêmes conversations : la mise à jour s'occupe de tout.</div>
         <div class="msg"><div class="who"><b>Ploc 0.4.0</b> dit :</div><div class="say">Salut 👋 Le Wizz s'appelle maintenant un <b>Ploc</b>. « Je te fais un ploc ce soir ? »</div></div>
+        <div class="msg"><div class="who"><b>Ploc 0.4.1</b> dit :</div><div class="say">Les boutons de téléchargement du site remarchent. Oups 🙈</div></div>
       </div>
       <div class="typing">✎ Ploc est en train d'écrire la suite…</div>
     </div>
@@ -408,18 +409,19 @@
   // La conversation des nouveautés commence en bas, comme une vraie conversation
   const log = document.getElementById('chatlog'); log.scrollTop = log.scrollHeight;
 
-  // Version en ligne et empreintes ; boutons grisés si un fichier manque
+  // Version en ligne et empreintes. version.json est publié en même temps que les deux .exe :
+  // s'il manque, il n'y a encore rien à télécharger et les boutons sont grisés.
   (async () => {
     try {
-      const v = await (await fetch('telecharger/version.json', {cache:'no-store'})).json();
+      const r = await fetch('telecharger/version.json', {cache:'no-store'});
+      if (!r.ok) throw 0;
+      const v = await r.json();
       const el = document.getElementById('dl-version');
       el.textContent = `Version ${v.version} du ${v.date}. SHA-256 installeur : ${v.setup_sha256} · portable : ${v.portable_sha256}`;
       el.hidden = false;
       document.getElementById('hero-version').textContent = `Version ${v.version} · gratuit, logiciel libre, sans pub.`;
-    } catch {}
-    for (const a of document.querySelectorAll('[data-file]')) {
-      try { const r = await fetch(a.getAttribute('href'), {method:'HEAD', cache:'no-store'}); if (!r.ok) throw 0; }
-      catch { a.setAttribute('aria-disabled', 'true'); a.textContent += ' (bientôt)'; }
+    } catch {
+      for (const a of document.querySelectorAll('[data-file]')) { a.setAttribute('aria-disabled', 'true'); a.textContent += ' (bientôt)'; }
     }
   })();
 </script>
