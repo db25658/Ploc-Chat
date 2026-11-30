@@ -1,6 +1,6 @@
 [package]
 name = "papote"
-version = "0.4.0"
+version = "0.4.1"
 description = "Ploc : la messagerie de 2006, refaite pour aujourd'hui"
 license = "AGPL-3.0-or-later"
 edition = "2021"
