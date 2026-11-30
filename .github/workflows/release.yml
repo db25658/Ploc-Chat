@@ -109,7 +109,7 @@ jobs:
           $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           # Fichiers « Ploc-* » ; pendant la transition, aussi « Papote-* » pour l'ancien script du conteneur
           # ($legacy = nom que latest.json donne aux applis tant que le conteneur n'a pas le nouveau script)
-          $legacy = "Papote"
+          $legacy = "Ploc"
           $names = @("Ploc") + @($legacy | Where-Object { $_ -ne "Ploc" })
           $files = @()
           foreach ($n in $names) {
