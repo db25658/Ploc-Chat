@@ -52,16 +52,24 @@ log "nouvelle version : $tag"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-# Fichiers attendus, et rien d'autre (noms vérifiés : pas de chemin possible)
-expected=(SHA256SUMS papote-server papote-update.sh site.tar.gz latest.json version.json
-          "Papote-setup-$version.exe" "Papote-setup-$version.exe.sig"
-          "Papote-portable-$version.exe" "Papote-portable-$version.exe.sig")
-[ -s "$PUBKEY" ] && expected+=(SHA256SUMS.sig)
-for name in "${expected[@]}"; do
+fetch() {
+  local name="$1" id
   id="$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .id' <<<"$release")"
   [[ "$id" =~ ^[0-9]+$ ]] || { log "fichier manquant dans la Release : $name"; exit 1; }
   api -H "Accept: application/octet-stream" -o "$work/$name" "$API/repos/$REPO/releases/assets/$id"
-done
+}
+# Fichiers attendus, et rien d'autre (noms vérifiés : pas de chemin possible)
+expected=(SHA256SUMS papote-server papote-update.sh site.tar.gz latest.json version.json)
+[ -s "$PUBKEY" ] && expected+=(SHA256SUMS.sig)
+for name in "${expected[@]}"; do fetch "$name"; done
+# Noms des deux .exe : ceux que latest.json donne aux applis (Ploc-…, ou Papote-… pour les anciennes Releases).
+# Forme imposée : <Nom>-setup-<version>.exe / <Nom>-portable-<version>.exe. Tout est revérifié par SHA256SUMS.
+SETUP="$(jq -r '.platforms["windows-x86_64"].url' "$work/latest.json")"; SETUP="${SETUP##*/}"
+PORTABLE="$(jq -r '.platforms["windows-x86_64-portable"].url' "$work/latest.json")"; PORTABLE="${PORTABLE##*/}"
+[[ "$SETUP" =~ ^([A-Z][a-z]+)-setup-${version//./\\.}\.exe$ ]] || { log "nom d'installeur inattendu : $SETUP"; exit 1; }
+NAME="${BASH_REMATCH[1]}"
+[ "$PORTABLE" = "$NAME-portable-$version.exe" ] || { log "nom de version portable inattendu : $PORTABLE"; exit 1; }
+for name in "$SETUP" "$SETUP.sig" "$PORTABLE" "$PORTABLE.sig"; do fetch "$name"; expected+=("$name"); done
 # Signature des empreintes (tout le reste en découle)
 if [ -s "$PUBKEY" ]; then
   openssl pkeyutl -verify -pubin -inkey "$PUBKEY" -rawin -in "$work/SHA256SUMS" -sigfile "$work/SHA256SUMS.sig" >/dev/null 2>&1 \
@@ -103,15 +111,17 @@ cp -r "$work/site/." "$SITE/"
 
 # --- téléchargements et mises à jour : chaque fichier remplacé d'un coup (copie puis renommage) ---
 put() { install -m 0644 "$1" "$2.tmp" && mv -f "$2.tmp" "$2"; }
-for f in "Papote-setup-$version.exe" "Papote-setup-$version.exe.sig" "Papote-portable-$version.exe" "Papote-portable-$version.exe.sig"; do
+for f in "$SETUP" "$SETUP.sig" "$PORTABLE" "$PORTABLE.sig"; do
   put "$work/$f" "$SITE/maj/$f"
 done
-put "$work/Papote-setup-$version.exe" "$SITE/telecharger/Papote-setup.exe"
-put "$work/Papote-portable-$version.exe" "$SITE/telecharger/Papote-portable.exe"
+put "$work/$SETUP" "$SITE/telecharger/$NAME-setup.exe"
+put "$work/$PORTABLE" "$SITE/telecharger/$NAME-portable.exe"
 put "$work/version.json" "$SITE/telecharger/version.json"
 put "$work/latest.json" "$SITE/maj/latest.json"
-# anciennes versions de maj/ : on ne garde que la courante
-find "$SITE/maj" -maxdepth 1 -type f -name 'Papote-*' ! -name "*-$version.exe" ! -name "*-$version.exe.sig" -delete
+# anciennes versions de maj/ et anciens noms de telecharger/ : on ne garde que la courante
+find "$SITE/maj" -maxdepth 1 -type f \( -name 'Papote-*' -o -name 'Ploc-*' \) \
+  ! -name "$SETUP" ! -name "$SETUP.sig" ! -name "$PORTABLE" ! -name "$PORTABLE.sig" -delete
+find "$SITE/telecharger" -maxdepth 1 -type f -name '*-*.exe' ! -name "$NAME-setup.exe" ! -name "$NAME-portable.exe" -delete
 [ "$(id -u)" = 0 ] && chown -R root:root "$SITE"
 chmod -R u=rwX,go=rX "$SITE"
 

@@ -1,4 +1,4 @@
-# Publication d'une version de Papote.
+# Publication d'une version de Ploc.
 # Déclenchée quand "version" de client/src-tauri/tauri.conf.json change sur main (ou à la main, onglet
 # Actions > Run workflow) : si le tag vX.Y.Z n'existe pas encore, la version est compilée et publiée, et
 # le tag est créé avec la Release. Publier = merger la PR qui augmente le numéro de version.
@@ -107,11 +107,18 @@ jobs:
           $v = $env:VERSION
           New-Item -ItemType Directory -Force out | Out-Null
           $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          # (noms de fichiers « Papote-* » gardés : le script du conteneur les attend ; invisibles pour les gens)
-          Copy-Item $setup.FullName "out/Papote-setup-$v.exe"
-          Copy-Item src-tauri/target/release/papote.exe "out/Papote-portable-$v.exe"
+          # Fichiers « Ploc-* » ; pendant la transition, aussi « Papote-* » pour l'ancien script du conteneur
+          # ($legacy = nom que latest.json donne aux applis tant que le conteneur n'a pas le nouveau script)
+          $legacy = "Papote"
+          $names = @("Ploc") + @($legacy | Where-Object { $_ -ne "Ploc" })
+          $files = @()
+          foreach ($n in $names) {
+            Copy-Item $setup.FullName "out/$n-setup-$v.exe"
+            Copy-Item src-tauri/target/release/papote.exe "out/$n-portable-$v.exe"
+            $files += "out/$n-setup-$v.exe", "out/$n-portable-$v.exe"
+          }
           # Signature liée à la version : l'appli refuse toute mise à jour dont la version signée diffère
-          foreach ($f in "out/Papote-setup-$v.exe", "out/Papote-portable-$v.exe") {
+          foreach ($f in $files) {
             npx tauri signer sign --app-version $v $f
             if ($LASTEXITCODE -ne 0) { throw "signature de $f" }
           }
@@ -121,16 +128,16 @@ jobs:
             notes = "Ploc $v"
             pub_date = $date
             platforms = [ordered]@{
-              "windows-x86_64" = [ordered]@{ url = "$env:PUBLIC_URL/maj/Papote-setup-$v.exe"; signature = (Get-Content "out/Papote-setup-$v.exe.sig" -Raw).Trim() }
-              "windows-x86_64-portable" = [ordered]@{ url = "$env:PUBLIC_URL/maj/Papote-portable-$v.exe"; signature = (Get-Content "out/Papote-portable-$v.exe.sig" -Raw).Trim() }
+              "windows-x86_64" = [ordered]@{ url = "$env:PUBLIC_URL/maj/$legacy-setup-$v.exe"; signature = (Get-Content "out/$legacy-setup-$v.exe.sig" -Raw).Trim() }
+              "windows-x86_64-portable" = [ordered]@{ url = "$env:PUBLIC_URL/maj/$legacy-portable-$v.exe"; signature = (Get-Content "out/$legacy-portable-$v.exe.sig" -Raw).Trim() }
             }
           }
           $latest | ConvertTo-Json -Depth 10 | Set-Content out/latest.json -Encoding utf8
           [ordered]@{
             version = $v
             date = (Get-Date -Format "yyyy-MM-dd")
-            setup_sha256 = (Get-FileHash "out/Papote-setup-$v.exe" -Algorithm SHA256).Hash.ToLower()
-            portable_sha256 = (Get-FileHash "out/Papote-portable-$v.exe" -Algorithm SHA256).Hash.ToLower()
+            setup_sha256 = (Get-FileHash "out/Ploc-setup-$v.exe" -Algorithm SHA256).Hash.ToLower()
+            portable_sha256 = (Get-FileHash "out/Ploc-portable-$v.exe" -Algorithm SHA256).Hash.ToLower()
           } | ConvertTo-Json | Set-Content out/version.json -Encoding utf8
           Get-ChildItem out
 
