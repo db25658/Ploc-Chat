@@ -676,3 +676,57 @@ async fn vu_pour_la_derniere_fois() {
     let list: Value = c.get(api("/api/contacts")).bearer_auth(&alice).send().await.unwrap().json().await.unwrap();
     assert!(list["contacts"][0]["last_seen"].is_null());
 }
+
+/// Audit F03 : une session révoquée ne peut plus rien faire sur sa connexion temps réel déjà ouverte.
+#[tokio::test]
+async fn revocation_coupe_le_websocket() {
+    let host = spawn_server().await;
+    let c = Client::new();
+    let api = |p: &str| format!("http://{host}{p}");
+    let alice = token_for(&c, &host, "alice").await;
+    let bob = token_for(&c, &host, "bob").await;
+    c.post(api("/api/contacts")).bearer_auth(&alice).json(&json!({ "username": "bob" })).send().await.unwrap();
+    c.post(api("/api/contacts/alice/accept")).bearer_auth(&bob).send().await.unwrap();
+    let mut ws_b = ws_connect(&host, &bob).await;
+
+    for (cas, revoke) in [("logout", "/api/logout"), ("logout_all", "/api/logout_all")] {
+        // nouvelle session d'Alice à chaque cas
+        let r: Value = c.post(api("/api/login")).json(&json!({ "username": "alice", "password": PASSWORD })).send().await.unwrap().json().await.unwrap();
+        let tok = r["token"].as_str().unwrap().to_string();
+        let mut ws_a = ws_connect(&host, &tok).await;
+        assert_eq!(c.post(api(revoke)).bearer_auth(&tok).send().await.unwrap().status(), 204, "{cas}");
+        // la connexion est prévenue et fermée…
+        let e = recv_type(&mut ws_a, "error").await;
+        assert_eq!(e["error"], "auth", "{cas}");
+        // …et ce qu'elle envoie encore n'est plus relayé
+        let _ = ws_a.send(Message::Text(json!({ "type": "send", "to": "bob", "id": "x", "payload": "après révocation" }).to_string().into())).await;
+        let got = tokio::time::timeout(Duration::from_millis(800), async {
+            loop {
+                if recv_type(&mut ws_b, "message").await["payload"] == "après révocation" { return true; }
+            }
+        }).await;
+        assert!(got.is_err(), "{cas} : message relayé après révocation");
+    }
+
+    // Récupération par phrase (mot de passe oublié… ou volé) : la connexion ouverte est coupée
+    let _ = alice; // (sa première session a été révoquée par logout_all ci-dessus)
+    let r: Value = c.post(api("/api/login")).json(&json!({ "username": "alice", "password": PASSWORD })).send().await.unwrap().json().await.unwrap();
+    let mut ws_a = ws_connect(&host, r["token"].as_str().unwrap()).await;
+    let r = c.post(api("/api/recover")).json(&json!({ "username": "alice", "recovery_phrase": PHRASE, "new_password": "nouveau-mot-de-passe" })).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(recv_type(&mut ws_a, "error").await["error"], "auth");
+
+    // Remplacée par une connexion plus récente : l'ancienne ne peut plus rien envoyer
+    let r: Value = c.post(api("/api/login")).json(&json!({ "username": "alice", "password": "nouveau-mot-de-passe" })).send().await.unwrap().json().await.unwrap();
+    let tok = r["token"].as_str().unwrap().to_string();
+    let mut old = ws_connect(&host, &tok).await;
+    let _new = ws_connect(&host, &tok).await;
+    recv_type(&mut old, "replaced").await;
+    let _ = old.send(Message::Text(json!({ "type": "send", "to": "bob", "id": "y", "payload": "fantôme" }).to_string().into())).await;
+    let got = tokio::time::timeout(Duration::from_millis(800), async {
+        loop {
+            if recv_type(&mut ws_b, "message").await["payload"] == "fantôme" { return true; }
+        }
+    }).await;
+    assert!(got.is_err(), "message relayé par une connexion remplacée");
+}
