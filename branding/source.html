@@ -1,0 +1,131 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  body{margin:0;background:#000}
+  .card{position:relative;overflow:hidden}
+  #avatar{width:1024px;height:1024px}
+  #banner{width:1500px;height:500px}
+  svg{display:block}
+</style></head>
+<body>
+<!-- ============ PERSONA (avatar carré, lisible aussi recadré en rond) ============ -->
+<div class="card" id="avatar">
+<svg viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1958c9"/><stop offset=".55" stop-color="#4f9ff0"/><stop offset="1" stop-color="#bfe2fb"/>
+    </linearGradient>
+    <radialGradient id="sun" cx=".22" cy=".18" r=".5">
+      <stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="h1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fd060"/><stop offset="1" stop-color="#3f8a22"/></linearGradient>
+    <linearGradient id="h2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6cbf45"/><stop offset="1" stop-color="#2f6f16"/></linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd27a"/><stop offset=".45" stop-color="#ffa53a"/><stop offset="1" stop-color="#ff6d00"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff59d"/><stop offset="1" stop-color="#ffb300"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="22" stdDeviation="22" flood-color="#002060" flood-opacity=".45"/>
+    </filter>
+  </defs>
+
+  <!-- ciel et collines (dessin original) -->
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <rect width="1024" height="1024" fill="url(#sun)"/>
+  <ellipse cx="200" cy="190" rx="120" ry="40" fill="#fff" opacity=".55"/>
+  <ellipse cx="270" cy="170" rx="80" ry="45" fill="#fff" opacity=".55"/>
+  <ellipse cx="840" cy="250" rx="110" ry="34" fill="#fff" opacity=".45"/>
+  <path d="M-60 860 Q300 640 700 820 T1100 800 V1100 H-60Z" fill="url(#h1)"/>
+  <path d="M-60 960 Q420 780 1100 900 V1100 H-60Z" fill="url(#h2)"/>
+
+  <!-- traits de secousse (le Ploc !) -->
+  <g stroke="#fff" stroke-width="22" stroke-linecap="round" opacity=".9" fill="none">
+    <path d="M132 380 Q100 450 132 520"/><path d="M80 340 Q36 450 80 560"/>
+    <path d="M892 380 Q924 450 892 520"/><path d="M944 340 Q988 450 944 560"/>
+  </g>
+
+  <!-- le personnage : la bulle Ploc, légèrement penchée -->
+  <g transform="translate(512 470) rotate(-6) translate(-512 -470)" filter="url(#shadow)">
+    <!-- bras qui salue -->
+    <path d="M770 430 Q860 380 880 270" stroke="#8a3a00" stroke-width="44" stroke-linecap="round" fill="none"/>
+    <path d="M770 430 Q860 380 880 270" stroke="#ff9a2e" stroke-width="30" stroke-linecap="round" fill="none"/>
+    <circle cx="884" cy="252" r="40" fill="#ffb54d" stroke="#8a3a00" stroke-width="7"/>
+    <!-- corps -->
+    <path d="M300 200 H724 Q804 200 804 280 V560 Q804 640 724 640 H470 L330 760 V640 H300 Q220 640 220 560 V280 Q220 200 300 200Z"
+          fill="url(#body)" stroke="#8a3a00" stroke-width="14" stroke-linejoin="round"/>
+    <!-- reflet -->
+    <ellipse cx="410" cy="262" rx="150" ry="36" fill="#fff" opacity=".55"/>
+    <!-- yeux : un clin d'œil -->
+    <ellipse cx="418" cy="400" rx="44" ry="52" fill="#1f1f1f"/>
+    <circle cx="432" cy="382" r="15" fill="#fff"/>
+    <path d="M566 410 Q608 370 650 410" stroke="#1f1f1f" stroke-width="22" stroke-linecap="round" fill="none"/>
+    <!-- joues -->
+    <ellipse cx="350" cy="488" rx="40" ry="24" fill="#ff5277" opacity=".45"/>
+    <ellipse cx="690" cy="488" rx="40" ry="24" fill="#ff5277" opacity=".45"/>
+    <!-- sourire avec langue -->
+    <path d="M430 494 Q520 590 612 494 Z" fill="#5a1a00" stroke="#1f1f1f" stroke-width="16" stroke-linejoin="round"/>
+    <path d="M478 536 Q522 580 566 536 Q522 552 478 536Z" fill="#ff7a8a"/>
+  </g>
+
+  <!-- éclair « Ploc ! » -->
+  <g transform="translate(150 610) rotate(-14)" filter="url(#shadow)">
+    <path d="M70 0 L0 120 H52 L22 230 L140 82 H84 L118 0Z" fill="url(#bolt)" stroke="#a15c00" stroke-width="10" stroke-linejoin="round"/>
+  </g>
+</svg>
+</div>
+
+<!-- ============ BANNIÈRE (X / GitHub / Reddit) ============ -->
+<div class="card" id="banner">
+<svg viewBox="0 0 1500 500" width="1500" height="500">
+  <defs>
+    <linearGradient id="bsky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1958c9"/><stop offset=".6" stop-color="#4f9ff0"/><stop offset="1" stop-color="#bfe2fb"/>
+    </linearGradient>
+    <linearGradient id="bh1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fd060"/><stop offset="1" stop-color="#3f8a22"/></linearGradient>
+    <linearGradient id="bh2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6cbf45"/><stop offset="1" stop-color="#2f6f16"/></linearGradient>
+    <linearGradient id="bbody" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd27a"/><stop offset=".45" stop-color="#ffa53a"/><stop offset="1" stop-color="#ff6d00"/>
+    </linearGradient>
+    <linearGradient id="tb" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3d95ff"/><stop offset=".1" stop-color="#0a58d8"/><stop offset=".9" stop-color="#0d61ee"/><stop offset="1" stop-color="#0849c4"/>
+    </linearGradient>
+    <filter id="bs" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#002060" flood-opacity=".4"/></filter>
+  </defs>
+  <rect width="1500" height="500" fill="url(#bsky)"/>
+  <ellipse cx="1180" cy="90" rx="110" ry="32" fill="#fff" opacity=".5"/>
+  <ellipse cx="1250" cy="74" rx="70" ry="38" fill="#fff" opacity=".5"/>
+  <path d="M-50 420 Q400 300 900 400 T1550 380 V560 H-50Z" fill="url(#bh1)"/>
+  <path d="M-50 470 Q600 380 1550 450 V560 H-50Z" fill="url(#bh2)"/>
+
+  <!-- fenêtre XP « conversation » -->
+  <g filter="url(#bs)" transform="translate(60 0)">
+    <rect x="620" y="110" width="760" height="270" rx="12" fill="#ece9d8" stroke="#0840b0" stroke-width="3"/>
+    <path d="M620 122 Q620 110 632 110 H1368 Q1380 110 1380 122 V154 H620Z" fill="url(#tb)"/>
+    <text x="645" y="141" font-family="Trebuchet MS,Tahoma,sans-serif" font-size="22" font-weight="bold" fill="#fff">Ploc — Conversation</text>
+    <rect x="1290" y="119" width="26" height="26" rx="4" fill="#2763e6" stroke="#fff" stroke-width="2"/>
+    <rect x="1322" y="119" width="26" height="26" rx="4" fill="#2763e6" stroke="#fff" stroke-width="2"/>
+    <rect x="1354" y="119" width="20" height="26" rx="4" fill="#e0592f" stroke="#fff" stroke-width="2"/>
+    <rect x="636" y="166" width="728" height="200" fill="#fff" stroke="#c5c2b2" stroke-width="2"/>
+    <text x="656" y="206" font-family="Tahoma,sans-serif" font-size="20" fill="#6a6a6a">Max ☆ le retour dit :</text>
+    <text x="680" y="238" font-family="Comic Sans MS,Trebuchet MS,sans-serif" font-size="26" fill="#0b3fa8">je te fais un ploc ce soir ? :D</text>
+    <text x="656" y="284" font-family="Tahoma,sans-serif" font-size="22" font-weight="bold" fill="#c00">⚡ Sonia vous a envoyé un Ploc !</text>
+    <text x="656" y="330" font-family="Tahoma,sans-serif" font-size="20" fill="#6a6a6a">~*~ Sonia ~*~ dit :</text>
+    <text x="680" y="358" font-family="Comic Sans MS,Trebuchet MS,sans-serif" font-size="26" fill="#d81b60">trop tard, c'est fait 😜</text>
+  </g>
+
+  <!-- titre -->
+  <g filter="url(#bs)">
+    <g transform="translate(-30 40) scale(.4)">
+      <path d="M300 200 H724 Q804 200 804 280 V560 Q804 640 724 640 H470 L330 760 V640 H300 Q220 640 220 560 V280 Q220 200 300 200Z" fill="url(#bbody)" stroke="#8a3a00" stroke-width="16"/>
+      <ellipse cx="410" cy="262" rx="150" ry="36" fill="#fff" opacity=".55"/>
+      <ellipse cx="418" cy="400" rx="44" ry="52" fill="#1f1f1f"/><circle cx="432" cy="382" r="15" fill="#fff"/>
+      <path d="M566 410 Q608 370 650 410" stroke="#1f1f1f" stroke-width="22" stroke-linecap="round" fill="none"/>
+      <path d="M430 494 Q520 590 612 494 Z" fill="#5a1a00" stroke="#1f1f1f" stroke-width="16" stroke-linejoin="round"/>
+    </g>
+    <text x="330" y="245" font-family="Trebuchet MS,Tahoma,sans-serif" font-size="132" font-weight="bold" fill="#fff" stroke="#0a3a9a" stroke-width="5" paint-order="stroke">Ploc</text>
+  </g>
+  <text x="70" y="400" font-family="Trebuchet MS,Tahoma,sans-serif" font-size="30" fill="#fff" stroke="#0a3a9a" stroke-width="4" paint-order="stroke">La messagerie de 2006, refaite pour aujourd'hui.</text>
+  <text x="70" y="442" font-family="Trebuchet MS,Tahoma,sans-serif" font-size="24" fill="#fff" stroke="#0a3a9a" stroke-width="3" paint-order="stroke">Chiffrée de bout en bout · libre · ploc.chat</text>
+</svg>
+</div>
+</body></html>
