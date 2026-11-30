@@ -122,7 +122,7 @@
   .warn{background:#fff6d6;border:1px solid #e0c34d;border-radius:4px;padding:10px 14px;margin:12px 0 0;font-size:14px}
 
   /* téléchargement */
-  .dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+  .dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
   .dl .opt{background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:14px 16px}
   .dl h3{margin:0 0 6px;font-size:18px;color:var(--luna)}
   .dl ul{margin:6px 0 12px;padding-left:20px}
@@ -181,7 +181,7 @@
       <p class="pitch">« Je te fais un ploc ? »<br>La messagerie de 2006, refaite pour aujourd'hui.</p>
       <p>Les Ploc qui secouent la fenêtre, les clins d'œil en plein écran, les pseudos à rallonge et les thèmes XP. Avec, en plus, ce qui manquait à l'époque : des conversations chiffrées de bout en bout, et pas besoin d'email ni de numéro pour s'inscrire.</p>
       <div class="cta">
-        <a class="btn go" href="#telecharger">Télécharger pour Windows</a>
+        <a class="btn go" href="#telecharger">Télécharger pour Windows et Android</a>
         <a class="btn" href="#nouveautes">Quoi de neuf ?</a>
       </div>
       <p class="small" id="hero-version">Gratuit, logiciel libre, sans pub.</p>
@@ -223,6 +223,7 @@
         <div class="msg"><div class="who"><b>Ploc 0.4.6</b> dit :</div><div class="say">Je me prépare pour ton téléphone 📱 (Android arrive bientôt), et mon code source est maintenant en lien sur ce site.</div></div>
         <div class="msg"><div class="who"><b>Ploc 0.4.7</b> dit :</div><div class="say">Un audit de sécurité indépendant est passé par là. Premières corrections : mises à jour du serveur toujours signées, sessions vraiment coupées quand tu te déconnectes, et le serveur ne se laisse plus inonder.</div></div>
         <div class="msg"><div class="who"><b>Ploc 0.4.8</b> dit :</div><div class="say">Si la clé de sécurité d'un contact change, je te montre l'ancienne et la nouvelle empreinte, et je n'envoie plus rien tant que tu n'as pas vérifié. Comme Signal. Tu peux aussi marquer une empreinte comme « vérifiée ».</div></div>
+        <div class="msg"><div class="who"><b>Ploc 0.4.9</b> dit :</div><div class="say">📱 Je suis sur Android ! Télécharge-moi ci-dessous. Et sur ton téléphone aussi, je te préviens quand une nouvelle version sort.</div></div>
       </div>
       <div class="typing">✎ Ploc est en train d'écrire la suite…</div>
     </div>
@@ -320,7 +321,7 @@
   <div class="wrap">
     <div class="head">
       <h2>Télécharger</h2>
-      <p>Pour Windows 10 et 11. Android et iOS viendront plus tard.</p>
+      <p>Pour Windows 10 et 11, et Android 7 ou plus récent. iPhone : plus tard.</p>
     </div>
     <div class="win">
       <div class="tb"><img class="ico" src="favicon.svg" alt=""><span class="t">Téléchargement</span><span class="ctl" aria-hidden="true"><i></i><i></i><i></i></span></div>
@@ -335,6 +336,12 @@
             <h3>Portable</h3>
             <ul><li>Un seul fichier, aucune installation</li><li>Tes réglages dans un dossier PlocData, à côté du fichier</li><li>Se met à jour tout seul aussi</li></ul>
             <a class="btn" href="telecharger/Ploc-portable.exe" download data-file>Télécharger la version portable</a>
+          </div>
+          <div class="opt">
+            <h3>Android</h3>
+            <ul><li>Une APK signée, sans Play Store ni compte Google</li><li>Le même compte et les mêmes contacts que sur PC</li><li>Te prévient quand une mise à jour sort</li></ul>
+            <a class="btn go" href="https://github.com/db25658/Ploc-Chat/releases/latest/download/Ploc-android.apk" rel="noopener">Télécharger pour Android</a>
+            <p class="small" style="margin:8px 0 0;color:var(--muted)">À l'installation, Android demande d'autoriser ton navigateur à installer des applis : accepte une fois.</p>
           </div>
         </div>
         <p id="dl-version" hidden></p>

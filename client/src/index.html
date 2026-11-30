@@ -1074,7 +1074,7 @@ function playWink(w, container){
 }
 
 /* Version réelle : celle de l'exe (tauri.conf.json), lue au démarrage */
-let APP_VERSION = '0.4.8';
+let APP_VERSION = '0.4.9';
 try { window.__TAURI_INTERNALS__?.invoke('plugin:app|version').then(v => { if (v) APP_VERSION = v; }).catch(() => {}); } catch {}
 /* ======================= Données ======================= */
 const me = {name:'Toi (H) ~ retour en 2006 ~', msg:'Ploc is back !!! :D bisou', status:'online',
@@ -2226,8 +2226,26 @@ function maybeFirstTuto(){
 
 /* ---- Mises à jour : vérifiées (signature + version) côté Rust avant toute installation ---- */
 let updateOffered = null;
+/* « 0.4.10 » > « 0.4.9 » : comparaison chiffre par chiffre */
+function newerVersion(a, b){
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++){ if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
+  return false;
+}
+/* Android : la version publiée est lue sur le serveur ; la nouvelle APK se télécharge dans le navigateur
+   et s'installe par-dessus (même signature : comptes, clés et conversations sont gardés). */
+async function checkAndroidUpdate(manual){
+  let v;
+  try { v = await (await fetch(net.base + '/telecharger/version.json', {cache:'no-store'})).json(); }
+  catch { return manual && toast('Impossible de vérifier les mises à jour pour le moment.', null); }
+  if (!v || !newerVersion(v.version, APP_VERSION)) return manual && toast(`Ploc ${esc(APP_VERSION)} est à jour.`, null);
+  if (updateOffered === v.version && !manual) return;
+  updateOffered = v.version;
+  toast(`🎉 <b>Ploc ${esc(v.version)}</b> est disponible !<br><u>Touche ici pour la télécharger</u>, puis ouvre le fichier pour l'installer (tes conversations sont gardées).`, installUpdate, null, 60000);
+}
 async function checkUpdate(manual){
   if (!window.__TAURI_INTERNALS__) return manual && toast("Les mises à jour se font dans l'appli Ploc.", null);
+  if (IS_MOBILE) return checkAndroidUpdate(manual);
   let u;
   try { u = await native('update_check'); }
   catch (err) { return manual && toast('Impossible de vérifier les mises à jour : ' + esc(String(err)), null); }
@@ -2240,6 +2258,11 @@ async function checkUpdate(manual){
   toast(`🎉 <b>Ploc ${esc(u.version)}</b> est disponible !${u.notes ? '<br>' + esc(u.notes).slice(0, 200) : ''}<br><u>Clique ici pour l'installer</u> (Ploc redémarre tout seul).`, installUpdate, null, 60000);
 }
 async function installUpdate(){
+  if (IS_MOBILE){
+    try { await native('update_install'); }
+    catch (err) { toast('Ouvre https://ploc.chat dans ton navigateur pour télécharger la mise à jour. (' + esc(String(err)) + ')', null, null, 15000); }
+    return;
+  }
   toast('Téléchargement de la mise à jour… Ploc va redémarrer.', null);
   try { await native('update_install'); }
   catch (err) { toast('Mise à jour impossible : ' + esc(String(err)), null); }

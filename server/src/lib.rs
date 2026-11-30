@@ -152,15 +152,20 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ClientIp {
     }
 }
 
-/// Toutes les routes du serveur.
-pub fn router(state: AppState) -> Router {
-    // Seule l'appli Papote (fenêtre Tauri) a le droit d'appeler l'API depuis une page web.
-    let cors = CorsLayer::new()
+/// Seule l'appli Ploc (fenêtre Tauri) a le droit d'appeler le serveur depuis une page web.
+fn cors() -> CorsLayer {
+    CorsLayer::new()
         .allow_origin(AllowOrigin::list(
             ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost", "http://localhost:1420"].map(HeaderValue::from_static),
         ))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+}
+
+/// Toutes les routes du serveur.
+pub fn router(state: AppState) -> Router {
+    // Seule l'appli Papote (fenêtre Tauri) a le droit d'appeler l'API depuis une page web.
+    let cors = cors();
 
     Router::new()
         .route("/api/health", get(|| async { "ok" }))
@@ -217,6 +222,8 @@ pub fn with_site(app: Router, dir: impl AsRef<std::path::Path>) -> Router {
             header::REFERRER_POLICY,
             HeaderValue::from_static("no-referrer"),
         ))
+        // l'appli lit telecharger/version.json (nouvelle version disponible ?) : mêmes origines que l'API
+        .layer(cors())
         .service(ServeDir::new(dir).append_index_html_on_directories(true));
     app.fallback_service(site)
 }
