@@ -447,13 +447,18 @@ code{font:11px Consolas,monospace;background:#f0f0f0;padding:1px 3px}
   .emopanel{left:6px;right:6px;width:auto}
   .pickgrid{grid-template-columns:repeat(4,1fr);width:100%}
   .pickgrid button{width:100%}
-  .unified .listcol{width:auto;flex:1;border:0}
+  .unified .listcol{width:auto;flex:1;border:0;max-width:none}
   .unified .splitter{display:none}
   .unified.has-chat .listcol{display:none}
   .unified:not(.has-chat) .dock{display:none}
   .unified .backbtn{display:inline-block!important}
   .wzside{display:none}
 }
+/* Téléphone : tout un peu plus grand pour le doigt, et rien de ce qui n'a de sens que sur PC */
+html.mobile{zoom:1.2}
+html.mobile .layoutbtn,html.mobile #mShell,html.mobile .splitter,html.mobile #wList>.titlebar .tbtns{display:none!important}
+html.mobile .contact{padding-top:7px;padding-bottom:7px}
+html.mobile .ctab{padding-top:5px;padding-bottom:5px}
 </style>
 </head>
 <body>
@@ -828,6 +833,9 @@ const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const rnd = (a, b) => a + Math.random() * (b - a);
 /* petit écran : mesuré sur la fenêtre qui affiche la conversation (la séparée si elle existe) */
+/* Android (ou iPhone) : un seul écran, au doigt ; pas de fenêtres à détacher ni de faux bureau */
+const IS_MOBILE = /Android|iPhone|iPad/i.test(navigator.userAgent);
+if (IS_MOBILE) document.documentElement.classList.add('mobile');
 const narrow = () => (chatPop && !chatPop.closed ? chatPop : window).matchMedia('(max-width:700px)').matches;
 let uid = 0;
 
@@ -1060,12 +1068,12 @@ const notesC = {id:NOTES, name:'📝 Mes notes', msg:'à toi-même, sur cet appa
 let notesLoaded = false;
 const byId = id => id === NOTES ? notesC : contacts.find(c => c.id === id);
 const TIPS = [
-  'Astuce : double-clique sur un contact pour discuter.',
+  IS_MOBILE ? 'Astuce : touche un contact pour discuter.' : 'Astuce : double-clique sur un contact pour discuter.',
   "Astuce : un Ploc, c'est mignon. Dix Plocs, c'est la fin d'une amitié.",
   "Astuce : envoie un clin d'œil avec le bouton ;) à côté du Ploc.",
   'Astuce : clique sur ton image perso pour la changer (GIF animé accepté).',
   'Astuce : Outils → Apparence pour passer de Windows XP à Windows 7.',
-  'Astuce : « Détacher » sort les conversations dans leur propre fenêtre, « Regrouper » les remet ici.',
+  ...(IS_MOBILE ? [] : ['Astuce : « Détacher » sort les conversations dans leur propre fenêtre, « Regrouper » les remet ici.']),
   'Astuce : crée une émoticône perso avec le raccourci « a »… et regarde le chaos.',
   'Astuce : écris « bisou » dans un message pour voir une émoticône perso.',
   'Astuce : pour ajouter un ami, tape son identifiant dans la barre de recherche puis clique sur +.',
@@ -1299,7 +1307,10 @@ function openChat(id){
   selectChat(id);
   showWin(chatWin());
   if (!narrow()) input.focus();
+  else if (IS_MOBILE && !(history.state && history.state.chat)) history.pushState({chat:1}, '');
 }
+function backToList(){ current = null; renderTabs(); renderContacts(); renderTasks(); }
+if (IS_MOBILE) window.addEventListener('popstate', () => { if (current) backToList(); });
 setInterval(() => { if (contacts.some(c => c.status === 'offline' && c.lastSeen)){ renderContacts(); renderChatSeen(); } }, 60000);
 
 /* Affiche la conversation d'un onglet */
@@ -1408,13 +1419,14 @@ onChat('click', '#ctabs', e => {
   if (e.target.closest('[data-list]')){ const l = $('#tabList'); l.hidden = !l.hidden; if (!l.hidden) renderTabList(); return; }
   const t = e.target.closest('.ctab');
   if (e.target.closest('[data-close]')){ closeTab(t.dataset.id); return; }
-  if (e.target.closest('[data-back]')){ current = null; renderTabs(); renderContacts(); renderTasks(); return; }
+  if (e.target.closest('[data-back]')){ if (IS_MOBILE && history.state && history.state.chat) history.back(); else backToList(); return; }
   const lb = e.target.closest('[data-layout-btn]');
   if (lb){ setLayout(lb.dataset.layoutBtn); return; }
   if (t && t.dataset.id !== current){ selectChat(t.dataset.id); if (!narrow()) input.focus(); }
 });
 /* Bascule fenêtre unique <-> fenêtres séparées : on déplace la zone de conversation */
 function setLayout(m){
+  if (IS_MOBILE && m === 'split') m = 'unified';
   layout = m;
   const pane = $('#chatPane');
   if (chatPop && m === 'unified') reclaimChat(false);
@@ -1979,6 +1991,7 @@ function reclaimChat(closing){
 /* Préférences d'affichage, gardées sur cet appareil : thème et « bureau rétro » */
 const UI_KEY = 'papote.ui';
 const ui = (() => { try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch { return {}; } })();
+if (IS_MOBILE) ui.retro = false;
 const saveUi = () => { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch {} };
 /* fenêtre principale pleine fenêtre : en mode simple, sauf quand les conversations sont détachées */
 function applyFill(){
@@ -2801,6 +2814,7 @@ renderMe(); renderContacts(); renderTabs(); renderTasks();
 if (auth.remember === false) $('#lgRemember').checked = false;
 if (auth.user) lgUser.value = auth.user;
 if (auth.stay) $('#lgStay').checked = true;
+if (IS_MOBILE) $('#lgStay').nextSibling.textContent = ' Rester connecté sur ce téléphone';
 setTimeout(() => (lgUser.value ? lgPass : lgUser).focus(), 50);
 resumeSession();
 </script>
