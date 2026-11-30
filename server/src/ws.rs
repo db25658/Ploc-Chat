@@ -62,20 +62,19 @@ impl Hub {
     }
 
     /// Renvoie `true` si c'était bien la connexion active (pas une ancienne déjà remplacée).
-    async fn unregister(&self, user_id: i64, conn_id: u64) -> bool {
+    /// Retire la connexion si c'est bien la courante ; rend le statut qu'elle avait.
+    async fn unregister(&self, user_id: i64, conn_id: u64) -> Option<String> {
         let mut conns = self.conns.write().await;
         if conns.get(&user_id).is_some_and(|c| c.conn_id == conn_id) {
-            conns.remove(&user_id);
-            true
+            conns.remove(&user_id).map(|c| c.status)
         } else {
-            false
+            None
         }
     }
 
-    async fn set_status(&self, user_id: i64, status: String) {
-        if let Some(c) = self.conns.write().await.get_mut(&user_id) {
-            c.status = status;
-        }
+    /// Change le statut ; rend l'ancien.
+    async fn set_status(&self, user_id: i64, status: String) -> Option<String> {
+        self.conns.write().await.get_mut(&user_id).map(|c| std::mem::replace(&mut c.status, status))
     }
 
     /// Coupe la connexion d'un compte (sessions révoquées). Renvoie `true` s'il était connecté.
@@ -107,6 +106,23 @@ pub async fn notify_contacts(st: &AppState, user_id: i64, msg: &Value) {
         Ok(ids) => {
             for id in ids {
                 st.hub.send_to(id, msg).await;
+            }
+        }
+        Err(e) => tracing::error!("liste des contacts : {e}"),
+    }
+}
+
+/// Le compte devient invisible pour ses contacts (déconnexion, ou « apparaître hors ligne ») : on note
+/// l'heure, et chaque contact reçoit « hors ligne » avec le « vu il y a » qu'il a le droit de voir.
+async fn went_offline(st: &AppState, user_id: i64, username: &str) {
+    if let Err(e) = db::set_last_seen(&st.db, user_id).await {
+        tracing::error!("vu pour la dernière fois : {e}");
+    }
+    match db::contact_ids(&st.db, user_id).await {
+        Ok(ids) => {
+            for id in ids {
+                let seen = db::last_seen_for(&st.db, id, user_id).await.ok().flatten();
+                st.hub.send_to(id, &json!({ "type": "presence", "user": username, "status": "offline", "last_seen": seen })).await;
             }
         }
         Err(e) => tracing::error!("liste des contacts : {e}"),
@@ -164,8 +180,9 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
     }
 
     // 4. Déconnexion
-    if st.hub.unregister(user_id, conn_id).await {
-        notify_contacts(&st, user_id, &json!({ "type": "presence", "user": username, "status": "offline" })).await;
+    // (en « apparaître hors ligne », les contacts le croient déjà parti : rien à annoncer ni à noter)
+    if st.hub.unregister(user_id, conn_id).await.is_some_and(|s| s != "offline") {
+        went_offline(&st, user_id, &username).await;
     }
     writer.abort();
 }
@@ -181,8 +198,14 @@ async fn handle_message(st: &AppState, user_id: i64, username: &str, text: &str)
         }
         "presence" => {
             let status = clean_status(v["status"].as_str());
-            st.hub.set_status(user_id, status.clone()).await;
-            notify_contacts(st, user_id, &json!({ "type": "presence", "user": username, "status": status })).await;
+            let before = st.hub.set_status(user_id, status.clone()).await;
+            if status == "offline" {
+                if before.is_some_and(|b| b != "offline") {
+                    went_offline(st, user_id, username).await;
+                }
+            } else {
+                notify_contacts(st, user_id, &json!({ "type": "presence", "user": username, "status": status })).await;
+            }
         }
         "send" => send_message(st, user_id, username, &v).await,
         _ => {

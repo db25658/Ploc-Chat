@@ -406,7 +406,9 @@ pub async fn recover(State(st): State<AppState>, Json(req): Json<RecoverReq>) ->
 }
 
 pub async fn me(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
-    let profile = db::profile(&st.db, user.id).await?.ok_or_else(|| AppError::unauthorized("Compte introuvable."))?;
+    let mut profile = db::profile(&st.db, user.id).await?.ok_or_else(|| AppError::unauthorized("Compte introuvable."))?;
+    let (shows,): (i64,) = sqlx::query_as("SELECT show_last_seen FROM users WHERE id = ?").bind(user.id).fetch_one(&st.db).await?;
+    profile["show_last_seen"] = json!(shows != 0);
     Ok(Json(profile))
 }
 
@@ -419,6 +421,9 @@ pub struct UpdateMeReq {
     /// Image dessinée livrée avec l'appli (ex. « m-orange »). Remplace une éventuelle image perso.
     #[serde(default)]
     avatar_preset: Option<String>,
+    /// Montrer « vu il y a … » à ses contacts (et voir le leur : c'est réciproque)
+    #[serde(default)]
+    show_last_seen: Option<bool>,
 }
 
 /// Changer son pseudo et/ou son message perso. Les contacts connectés sont prévenus en direct.
@@ -437,11 +442,12 @@ pub async fn update_me(State(st): State<AppState>, user: AuthUser, Json(req): Js
         crate::avatar::set_preset(&st.db, user.id, p).await?;
     }
     sqlx::query(
-        "UPDATE users SET display_name = COALESCE(?, display_name), personal_message = COALESCE(?, personal_message)
-         WHERE id = ?",
+        "UPDATE users SET display_name = COALESCE(?, display_name), personal_message = COALESCE(?, personal_message),
+         show_last_seen = COALESCE(?, show_last_seen) WHERE id = ?",
     )
     .bind(display)
     .bind(req.personal_message)
+    .bind(req.show_last_seen.map(i64::from))
     .bind(user.id)
     .execute(&st.db)
     .await?;

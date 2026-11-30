@@ -734,6 +734,9 @@ code{font:11px Consolas,monospace;background:#f0f0f0;padding:1px 3px}
       <p>Ton empreinte : <code id="acFp">…</code></p>
       <p class="dim">En cas de doute (ordinateur prêté, clés peut-être copiées, conversation qui ne passe plus), génère-en une nouvelle : toutes tes connexions sécurisées sont refaites, et tes contacts en sont prévenus dans vos conversations.</p>
       <button class="xpbtn h" id="acRotate">Générer une nouvelle empreinte…</button></div>
+    <div class="acsec"><h4>Confidentialité</h4>
+      <label class="ck"><input type="checkbox" id="acSeen"> Montrer à mes contacts quand j'ai été vu pour la dernière fois</label>
+      <p class="dim">Comme sur WhatsApp, c'est réciproque : si tu caches le tien, tu ne vois plus celui des autres.</p></div>
     <div class="acsec"><h4>Appareils</h4>
       <p class="dim">Ferme toutes tes sessions, sur cet ordinateur comme ailleurs (utile si tu t'es connecté sur un PC qui n'est pas à toi).</p>
       <button class="xpbtn h" id="acLogoutAll">Se déconnecter de tous les appareils</button></div>
@@ -1042,7 +1045,7 @@ function playWink(w, container){
 }
 
 /* Version réelle : celle de l'exe (tauri.conf.json), lue au démarrage */
-let APP_VERSION = '0.4.4';
+let APP_VERSION = '0.4.5';
 try { window.__TAURI_INTERNALS__?.invoke('plugin:app|version').then(v => { if (v) APP_VERSION = v; }).catch(() => {}); } catch {}
 /* ======================= Données ======================= */
 const me = {name:'Toi (H) ~ retour en 2006 ~', msg:'Ploc is back !!! :D bisou', status:'online',
@@ -1123,8 +1126,30 @@ function renderLoginAvatar(){
   $('#lgFrame').className = 'frame bigframe ' + $('#lgStatus').value;
 }
 
+/* « vu il y a … » (heure Unix en secondes ; null si le contact le cache) */
+function seenText(ts){
+  if (!ts) return '';
+  const d = new Date(ts * 1000), now = new Date(), min = Math.floor((now - d) / 60000);
+  const hm = d.toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'});
+  if (min < 1) return "vu à l'instant";
+  if (min < 60) return `vu il y a ${min} min`;
+  const day = n => { const x = new Date(now); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - n); return x; };
+  if (d >= day(0)) return `vu aujourd'hui à ${hm}`;
+  if (d >= day(1)) return `vu hier à ${hm}`;
+  if (d >= day(6)) return `vu ${d.toLocaleDateString('fr-FR', {weekday:'long'})} à ${hm}`;
+  return `vu le ${d.toLocaleDateString('fr-FR', {day:'numeric', month:'short'})}`;
+}
+const presenceText = c => c.status === 'offline' ? seenText(c.lastSeen) : (c.status === 'online' ? 'en ligne' : STATUS[c.status].label.toLowerCase());
+function renderChatSeen(){
+  const el = document.getElementById('chatSeen'); if (!el) return;
+  const c = current && current !== NOTES ? byId(current) : null;
+  const t = c ? presenceText(c) : '';
+  el.textContent = t ? '· ' + t : '';
+}
+
 function contactRow(c){
-  const st = c.status === 'busy' ? ' <span class="cst">(Occupé)</span>' : c.status === 'away' ? ' <span class="cst">(Absent)</span>' : '';
+  const st = c.status === 'busy' ? ' <span class="cst">(Occupé)</span>' : c.status === 'away' ? ' <span class="cst">(Absent)</span>'
+    : c.status === 'offline' && c.lastSeen ? ` <span class="cst">(${seenText(c.lastSeen)})</span>` : '';
   const extra = c.song ? `&nbsp;<span>♫</span> ${esc(c.song)}` : c.msg ? ' - ' + render(c.msg) : '';
   return `<div class="contact ${c.status}${c.unread ? ' unread' : ''}${isMuted(c.id) ? ' muted' : ''}" data-id="${c.id}">${mascot(STATUS[c.status].c, 16)}
     <span class="cname">${render(c.name)}</span>${st}<span class="cmsg">${extra}</span></div>`;
@@ -1275,6 +1300,8 @@ function openChat(id){
   showWin(chatWin());
   if (!narrow()) input.focus();
 }
+setInterval(() => { if (contacts.some(c => c.status === 'offline' && c.lastSeen)){ renderContacts(); renderChatSeen(); } }, 60000);
+
 /* Affiche la conversation d'un onglet */
 function selectChat(id){
   const c = byId(id);
@@ -1282,7 +1309,8 @@ function selectChat(id){
   setChatTitle(c.name + ' - Conversation');
   $('#chatTo').innerHTML = id === NOTES
     ? `📝 <b>Mes notes</b> <span class="dim">: seulement sur cet appareil, jamais envoyées</span>`
-    : `<button class="lockbtn" data-fp title="Conversation chiffrée de bout en bout : clique pour vérifier les empreintes">🔒</button> À : ${render(c.name)} <span class="dim">&lt;${c.id}@ploc&gt;</span>`;
+    : `<button class="lockbtn" data-fp title="Conversation chiffrée de bout en bout : clique pour vérifier les empreintes">🔒</button> À : ${render(c.name)} <span class="dim">&lt;${c.id}@ploc&gt;</span> <span class="dim seen" id="chatSeen"></span>`;
+  renderChatSeen();
   if (id === NOTES) notesC.av = me.avatar;
   $('#themAvatar').innerHTML = id === NOTES ? avatarHTML(me.avatar) : avatar(c);
   $('#themFrame').className = 'frame ' + c.status;
@@ -2291,7 +2319,8 @@ function toContact(u, old){
     status: STATUS[u.status] ? u.status : 'offline',
     letter: ((u.display_name || u.username).trim()[0] || '?').toUpperCase(),
     c: colorFor(u.username), font: old ? old.font : {...DEFAULT_FONT}, unread: old ? old.unread : false,
-    av: old ? old.av : null, avDesc: u.avatar, blocked: u.blocked === true
+    av: old ? old.av : null, avDesc: u.avatar, blocked: u.blocked === true,
+    lastSeen: typeof u.last_seen === 'number' ? u.last_seen : null
   };
 }
 /* Muet : seulement sur cet appareil (l'autre n'en sait rien). Par compte. */
@@ -2326,12 +2355,13 @@ function onServerEvent(v){
       const c = byId(v.user); if (!c) break;
       const was = c.status;
       c.status = STATUS[v.status] ? v.status : 'offline';
+      if (c.status === 'offline') c.lastSeen = typeof v.last_seen === 'number' ? v.last_seen : null;
       if (was === 'offline' && c.status !== 'offline' && !isMuted(c.id) && !c.blocked){
         toast(`<b>${render(c.name)}</b><br>vient de se connecter.`, () => openChat(c.id), c);
         sound('online');
       }
       if (current === c.id) $('#themFrame').className = 'frame ' + c.status;
-      renderContacts(); renderTabs();
+      renderContacts(); renderTabs(); renderChatSeen();
       break;
     }
     case 'contact_request':
@@ -2635,6 +2665,9 @@ async function openAccount(){
   $('#acFp').textContent = me.fingerprint || (e2eAvailable() ? '…' : "(chiffrement disponible dans l'appli)");
   $('#ac2faSetup').hidden = true; $('#acAsk').hidden = true; acMsg('');
   showWin(wAccount);
+  net.api('GET', '/api/me').then(r => {
+    const cb = $('#acSeen'); cb.disabled = typeof r.show_last_seen !== 'boolean'; cb.checked = r.show_last_seen !== false;
+  }).catch(() => {});
   try { ac2fa = (await net.api('GET', '/api/2fa')).enabled; }
   catch (e) {
     // Connecté mais cette route échoue : presque toujours un serveur pas encore mis à jour
@@ -2696,6 +2729,10 @@ $('#ac2faConfirm').onclick = async () => {
   render2fa(); acMsg('✓ Double authentification activée ! Garde ta phrase de récupération : elle reste ta roue de secours.', true);
 };
 $('#acCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('#ac2faConfirm').click(); });
+$('#acSeen').onchange = async e => {
+  try { await net.api('PUT', '/api/me', {show_last_seen: e.target.checked}); refreshContacts(); }
+  catch (err) { e.target.checked = !e.target.checked; acMsg(esc(err.message)); }
+};
 $('#acLogoutAll').onclick = async () => {
   if (!confirm('Fermer toutes tes sessions, y compris celle-ci ?')) return;
   try { await net.api('POST', '/api/logout_all'); } catch (e) { return acMsg(e.message); }

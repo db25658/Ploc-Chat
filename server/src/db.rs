@@ -98,13 +98,16 @@ async fn migrate(pool: &SqlitePool) -> sqlx::Result<()> {
     let cols: Vec<(String,)> = sqlx::query_as("SELECT name FROM pragma_table_info('users')").fetch_all(pool).await?;
     let has = |name: &str| cols.iter().any(|(c,)| c == name);
     // Chaînes fixes uniquement : rien ici ne vient de l'extérieur.
-    let added: [(&str, &str); 4] = [
+    let added: [(&str, &str); 6] = [
         // « preset:<id> » (image dessinée livrée avec l'appli) ou « img:<empreinte> » (image perso)
         ("avatar", "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT 'preset:m-orange'"),
         // Double authentification : secret actif, secret en cours d'activation, dernier pas utilisé (anti-rejeu)
         ("totp_secret", "ALTER TABLE users ADD COLUMN totp_secret TEXT"),
         ("totp_pending", "ALTER TABLE users ADD COLUMN totp_pending TEXT"),
         ("totp_last_step", "ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0"),
+        // « Vu il y a … » : dernière fois que le compte était visiblement en ligne, et s'il accepte de le montrer
+        ("last_seen", "ALTER TABLE users ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0"),
+        ("show_last_seen", "ALTER TABLE users ADD COLUMN show_last_seen INTEGER NOT NULL DEFAULT 1"),
     ];
     for (col, ddl) in added {
         if !has(col) {
@@ -163,6 +166,28 @@ pub async fn contact_state(db: &SqlitePool, a: i64, b: i64) -> sqlx::Result<Opti
 }
 
 /// `blocker` a-t-il bloqué `blocked` ?
+/// « Vu il y a … » de `target`, tel que `viewer` a le droit de le voir. Comme WhatsApp : réciproque
+/// (qui cache le sien ne voit pas celui des autres), et jamais pour quelqu'un que `target` a bloqué.
+pub async fn last_seen_for(db: &SqlitePool, viewer: i64, target: i64) -> sqlx::Result<Option<i64>> {
+    let row: Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT t.last_seen, t.show_last_seen, v.show_last_seen FROM users t, users v WHERE t.id = ? AND v.id = ?",
+    )
+    .bind(target)
+    .bind(viewer)
+    .fetch_optional(db)
+    .await?;
+    let Some((seen, shows, viewer_shows)) = row else { return Ok(None) };
+    if seen <= 0 || shows == 0 || viewer_shows == 0 || is_blocked(db, target, viewer).await? {
+        return Ok(None);
+    }
+    Ok(Some(seen))
+}
+
+pub async fn set_last_seen(db: &SqlitePool, id: i64) -> sqlx::Result<()> {
+    sqlx::query("UPDATE users SET last_seen = ? WHERE id = ?").bind(crate::now()).bind(id).execute(db).await?;
+    Ok(())
+}
+
 pub async fn is_blocked(db: &SqlitePool, blocker: i64, blocked: i64) -> sqlx::Result<bool> {
     let r: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?")
         .bind(blocker)
