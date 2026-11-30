@@ -2423,7 +2423,8 @@ function onServerEvent(v){
       const to = net.pending[v.id]; delete net.pending[v.id];
       if (to) add(to, {kind:'sys', cls:'info', text: v.error === 'not_contact'
         ? "Message non remis : vous n'êtes pas (ou plus) en contact."
-        : v.error === 'too_large' ? 'Message non remis : il est trop long.' : 'Message non remis : erreur du serveur.'});
+        : v.error === 'too_large' ? 'Message non remis : il est trop long.'
+        : v.error === 'quota' ? "Message non remis : trop de messages attendent déjà que ce contact se reconnecte." : 'Message non remis : erreur du serveur.'});
       break;
     }
   }
