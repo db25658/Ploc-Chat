@@ -163,6 +163,7 @@ jobs:
         run: |
           (cd server && cargo test --locked)
           (cd crypto && cargo test --locked)
+          bash deploy/tests/test-update.sh
       - name: Compiler le serveur
         working-directory: server
         run: cargo build --release --locked
@@ -198,7 +199,8 @@ jobs:
         env:
           KEY: ${{ secrets.PAPOTE_RELEASE_KEY }}
         run: |
-          if [ -z "$KEY" ]; then echo "::warning::secret PAPOTE_RELEASE_KEY absent : SHA256SUMS non signé"; exit 0; fi
+          # signature obligatoire : le conteneur refuse toute Release non signée
+          if [ -z "$KEY" ]; then echo "::error::secret PAPOTE_RELEASE_KEY absent : publication refusée"; exit 1; fi
           umask 077
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/release.pem"
           openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/release.pem" -in SHA256SUMS -out SHA256SUMS.sig

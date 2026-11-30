@@ -14,6 +14,14 @@ if [ ! -s /etc/papote/github-token ]; then
   ( umask 077; printf '%s\n' "$t" > /etc/papote/github-token )
 fi
 chmod 600 /etc/papote/github-token
+# Clé publique de signature des Releases : obligatoire, fournie à la main (jamais téléchargée depuis GitHub)
+if ! openssl pkey -pubin -in /etc/papote/release.pub -noout 2>/dev/null; then
+  echo "Colle la clé publique de signature (de -----BEGIN PUBLIC KEY----- à -----END PUBLIC KEY-----) :"
+  pem=""; while IFS= read -r l; do pem+="$l"$'\n'; [[ "$l" == "-----END PUBLIC KEY-----" ]] && break; done
+  printf '%s' "$pem" > /etc/papote/release.pub
+  openssl pkey -pubin -in /etc/papote/release.pub -noout || { echo "Clé invalide."; rm -f /etc/papote/release.pub; exit 1; }
+fi
+chmod 644 /etc/papote/release.pub
 systemctl daemon-reload
 systemctl enable --now papote-update.timer
 echo "OK. Premier essai :"
