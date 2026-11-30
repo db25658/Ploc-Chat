@@ -157,7 +157,7 @@ pub fn router(state: AppState) -> Router {
     // Seule l'appli Papote (fenêtre Tauri) a le droit d'appeler l'API depuis une page web.
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list(
-            ["http://tauri.localhost", "tauri://localhost", "http://localhost:1420"].map(HeaderValue::from_static),
+            ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost", "http://localhost:1420"].map(HeaderValue::from_static),
         ))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
