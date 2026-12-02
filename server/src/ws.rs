@@ -346,6 +346,18 @@ async fn handle_watch(
     let id = st.hub.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     st.hub.add_watcher(user_id, Watcher { id, tx: tx.clone(), token_hash: token_hash.clone(), stop: stop.clone() }).await;
     let _ = tx.try_send(json!({ "type": "ready", "watch": true }).to_string());
+    // Rattrapage : ce qui attend déjà (arrivé pendant une coupure) est signalé tout de suite
+    let waiting: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT u.username, u.display_name, COUNT(*) FROM pending_messages p JOIN users u ON u.id = p.sender_id
+         WHERE p.recipient_id = ? GROUP BY u.id ORDER BY MAX(p.id) LIMIT 20",
+    )
+    .bind(user_id)
+    .fetch_all(&st.db)
+    .await
+    .unwrap_or_default();
+    for (from, name, count) in waiting {
+        let _ = tx.try_send(json!({ "type": "wake", "from": from, "name": name, "count": count }).to_string());
+    }
     drop(tx);
     let writer = tokio::spawn(async move {
         while let Some(m) = rx.recv().await {
@@ -493,11 +505,18 @@ async fn send_message(st: &AppState, user_id: i64, username: &str, v: &Value) {
             tracing::error!("mise en attente d'un message : {e}");
             return send_error(st, user_id, &id, "server").await;
         }
-        // Le destinataire n'a pas l'appli ouverte : on réveille son téléphone (qui, pas quoi)
-        let name: Option<(String,)> =
-            sqlx::query_as("SELECT display_name FROM users WHERE id = ?").bind(user_id).fetch_optional(&st.db).await.unwrap_or(None);
-        let name = name.map(|(n,)| n).unwrap_or_else(|| username.to_string());
-        st.hub.wake(recipient, &json!({ "type": "wake", "from": username, "name": name })).await;
+        // Le destinataire n'a pas l'appli ouverte : on réveille son téléphone (qui, et combien ; pas quoi)
+        let w: Option<(String, i64)> = sqlx::query_as(
+            "SELECT u.display_name, (SELECT COUNT(*) FROM pending_messages WHERE recipient_id = ? AND sender_id = u.id)
+             FROM users u WHERE u.id = ?",
+        )
+        .bind(recipient)
+        .bind(user_id)
+        .fetch_optional(&st.db)
+        .await
+        .unwrap_or(None);
+        let (name, count) = w.unwrap_or_else(|| (username.to_string(), 1));
+        st.hub.wake(recipient, &json!({ "type": "wake", "from": username, "name": name, "count": count })).await;
     }
     st.hub.send_to(user_id, &json!({ "type": "sent", "id": id, "queued": !delivered })).await;
 }

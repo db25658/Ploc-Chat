@@ -459,7 +459,8 @@ html.mobile{zoom:1.2}
 html.mobile .layoutbtn,html.mobile #mShell,html.mobile .splitter,html.mobile #wList>.titlebar .tbtns{display:none!important}
 html.mobile .contact{padding-top:7px;padding-bottom:7px}
 /* le menu : un bouton ☰, qui ouvre toutes les rubriques à plat, en plein écran */
-.mobmenu,.mobclose{display:none}
+.mobmenu,.mobclose,.mobonly{display:none!important}
+html.mobile .mobonly{display:block!important}
 html.mobile .me{position:relative}
 html.mobile .mobmenu{display:block;position:absolute;right:6px;top:6px;z-index:2;border:1px solid #8aa5d8;border-radius:4px;background:rgba(255,255,255,.85);font-size:18px;line-height:1;padding:6px 9px;color:#0a3a9a}
 html.mobile .menubar{display:none}
@@ -523,6 +524,7 @@ html.mobile .ctab{padding-top:5px;padding-bottom:5px}
             <div id="mWink">Clins d'œil…</div>
             <div id="mFont">Police des messages…</div>
             <div id="mSound" class="on">Sons activés</div>
+            <div id="mBgNotif" class="on mobonly" title="Désactivé : mode Économie, aucune connexion quand Ploc est fermé">Notifications appli fermée</div>
           </div></span><span class="menu" id="mHelp">Aide
           <div class="dropdown">
             <div id="mTuto">Tuto : c'est quoi Ploc ?</div>
@@ -1943,6 +1945,11 @@ document.querySelectorAll('.menu').forEach(menu => menu.addEventListener('click'
     menu.classList.toggle('open', !was); return;
   }
   if (item.id === 'mLogout' && loggedIn) logout();
+  if (item.id === 'mBgNotif'){
+    ui.bgNotif = ui.bgNotif === false; saveUi(); setBgNotif(ui.bgNotif);
+    toast(ui.bgNotif ? '🔔 Notifications appli fermée activées : Ploc te prévient même quand il est fermé.'
+      : "🔋 Mode Économie : aucune connexion quand Ploc est fermé. Tu verras tes messages en l'ouvrant.", null);
+  }
   if (item.id === 'mAccount' && loggedIn) openAccount();
   if (item.id === 'mAddContact'){ const q = $('#search'); q.focus(); q.select(); toast("Tape l'<b>identifiant</b> de ton ami dans la barre de recherche, puis clique sur <b>+</b>.", null); }
   if (item.id === 'mCopyId' && loggedIn) $('#meId').click();
@@ -2654,7 +2661,7 @@ function finishLogin(){
   sound('online');
   e2eLogin().finally(() => { if (loggedIn) net.connect(); });
   // Android : le service « Ploc reste connecté » pourra réveiller le téléphone quand l'appli est fermée
-  if (IS_MOBILE) native('watch_set', {server:net.base, token:net.token});
+  setBgNotif(ui.bgNotif !== false);
   maybeFirstTuto();
 }
 /* Android : appli en arrière-plan plus de 20 s -> elle se déconnecte (tu apparais « vu il y a… ») et le
@@ -2665,6 +2672,13 @@ if (IS_MOBILE) document.addEventListener('visibilitychange', () => {
   if (document.hidden){ bgTimer = setTimeout(() => { if (loggedIn && document.hidden) net.disconnect(); }, 20000); }
   else if (loggedIn && !net.ws){ net.retry = 0; net.connect(); }
 });
+/* Android : notifications appli fermée (service veilleur), ou mode Économie (rien quand Ploc est fermé) */
+function setBgNotif(on){
+  $('#mBgNotif').classList.toggle('on', on);
+  if (!IS_MOBILE || !loggedIn) return;
+  if (on) native('watch_set', {server:net.base, token:net.token});
+  else native('watch_clear');
+}
 /* Remet l'appli à l'écran de connexion (sans prévenir le serveur) */
 function resetToLogin(){
   loggedIn = false;
