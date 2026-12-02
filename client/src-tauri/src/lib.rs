@@ -206,6 +206,43 @@ async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
     app.opener().open_url(APK_URL, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Android : le service « Ploc reste connecté » (code Kotlin, client/android/) lit ici l'adresse du serveur
+/// et la session, pour ouvrir un veilleur quand l'appli est fermée. Fichier privé de l'appli.
+fn watch_file(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("watch.json"))
+}
+
+#[tauri::command]
+fn watch_set(app: tauri::AppHandle, server: String, token: String) -> Result<(), String> {
+    if !cfg!(mobile) {
+        return Ok(()); // sur PC, rien à faire
+    }
+    // seulement le serveur en HTTPS (ou local) et un jeton de forme attendue
+    let ok_server = server.starts_with("https://") || server.starts_with("http://127.0.0.1") || server.starts_with("http://localhost");
+    if !ok_server || token.len() > 200 || !token.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
+        return Err("paramètres invalides".into());
+    }
+    let path = watch_file(&app)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::json!({ "server": server, "token": token }).to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn watch_clear(app: tauri::AppHandle) -> Result<(), String> {
+    if !cfg!(mobile) {
+        return Ok(());
+    }
+    match std::fs::remove_file(watch_file(&app)?) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(desktop)]
@@ -233,7 +270,7 @@ fn mobile_run() {
             WebviewWindowBuilder::from_config(app.handle(), &conf)?.build()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![main_size, flash, close_chat_windows, e2e, update_check, update_install])
+        .invoke_handler(tauri::generate_handler![main_size, flash, close_chat_windows, e2e, update_check, update_install, watch_set, watch_clear])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Ploc");
 }
@@ -339,7 +376,7 @@ fn desktop_run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![main_size, flash, close_chat_windows, e2e, update_check, update_install])
+        .invoke_handler(tauri::generate_handler![main_size, flash, close_chat_windows, e2e, update_check, update_install, watch_set, watch_clear])
         .run(context)
         .expect("erreur au lancement de Ploc");
 }

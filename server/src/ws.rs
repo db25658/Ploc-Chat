@@ -66,8 +66,22 @@ const REVALIDATE_EVERY: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub struct Hub {
     conns: RwLock<HashMap<i64, Conn>>,
+    /// Veilleurs : connexions « réveil » d'un téléphone dont l'appli est fermée ou en arrière-plan.
+    /// Ils ne comptent pas pour la présence, ne peuvent rien envoyer, et ne reçoivent que « wake »
+    /// (qui a écrit), jamais le contenu : les messages restent en attente jusqu'à l'ouverture de l'appli.
+    watchers: RwLock<HashMap<i64, Vec<Watcher>>>,
     next_id: AtomicU64,
 }
+
+struct Watcher {
+    id: u64,
+    tx: mpsc::Sender<String>,
+    token_hash: String,
+    stop: Arc<Notify>,
+}
+
+/// Veilleurs par compte au plus (un par téléphone) : au-delà, le plus ancien est coupé.
+const MAX_WATCHERS: usize = 3;
 
 impl Hub {
     async fn register(&self, user_id: i64, tx: mpsc::Sender<String>, status: String, token_hash: String, stop: Arc<Notify>) -> u64 {
@@ -99,11 +113,13 @@ impl Hub {
 
     /// Coupe la connexion d'un compte (toutes ses sessions révoquées). Renvoie `true` s'il était connecté.
     pub async fn kick(&self, user_id: i64) -> bool {
+        self.kick_watchers(user_id, None).await;
         self.kick_where(user_id, |_| true).await
     }
 
     /// Coupe la connexion d'un compte si elle a été ouverte avec cette session précise.
     pub async fn kick_token(&self, user_id: i64, token_hash: &str) -> bool {
+        self.kick_watchers(user_id, Some(token_hash)).await;
         self.kick_where(user_id, |c| c.token_hash == token_hash).await
     }
 
@@ -118,6 +134,50 @@ impl Hub {
         let _ = c.tx.try_send(json!({ "type": "error", "error": "auth" }).to_string());
         c.stop.notify_one();
         true
+    }
+
+    /// Coupe les veilleurs d'un compte (tous, ou ceux d'une session précise).
+    async fn kick_watchers(&self, user_id: i64, token_hash: Option<&str>) {
+        let mut w = self.watchers.write().await;
+        if let Some(list) = w.get_mut(&user_id) {
+            list.retain(|x| {
+                let hit = token_hash.is_none_or(|t| x.token_hash == t);
+                if hit {
+                    let _ = x.tx.try_send(json!({ "type": "error", "error": "auth" }).to_string());
+                    x.stop.notify_one();
+                }
+                !hit
+            });
+        }
+    }
+
+    async fn add_watcher(&self, user_id: i64, w: Watcher) {
+        let mut all = self.watchers.write().await;
+        let list = all.entry(user_id).or_default();
+        if list.len() >= MAX_WATCHERS {
+            let old = list.remove(0);
+            old.stop.notify_one();
+        }
+        list.push(w);
+    }
+
+    async fn remove_watcher(&self, user_id: i64, id: u64) {
+        let mut all = self.watchers.write().await;
+        if let Some(list) = all.get_mut(&user_id) {
+            list.retain(|x| x.id != id);
+            if list.is_empty() {
+                all.remove(&user_id);
+            }
+        }
+    }
+
+    /// Réveille les téléphones d'un compte : « untel t'a écrit » (sans le contenu).
+    pub async fn wake(&self, user_id: i64, msg: &Value) {
+        if let Some(list) = self.watchers.read().await.get(&user_id) {
+            for w in list {
+                let _ = w.tx.try_send(msg.to_string());
+            }
+        }
     }
 
     /// Envoie un événement à un compte s'il est connecté. Renvoie `false` sinon.
@@ -207,6 +267,9 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
     };
     let status = clean_status(hello["status"].as_str());
     let token_hash = hello["token"].as_str().map(auth::hash_token).unwrap_or_default();
+    if hello["watch"].as_bool() == Some(true) {
+        return handle_watch(st, sink, stream, user_id, token_hash).await;
+    }
 
     // 2. Enregistrement : tout ce qui part vers l'appli passe par ce canal
     let (tx, mut rx) = mpsc::channel::<String>(CHANNEL_CAP);
@@ -264,6 +327,65 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
         went_offline(&st, user_id, &username).await;
     }
     // Le canal n'a plus d'émetteur : on laisse partir les derniers événements (ex. « error auth »), puis on coupe.
+    let abort = writer.abort_handle();
+    if tokio::time::timeout(Duration::from_secs(2), writer).await.is_err() {
+        abort.abort();
+    }
+}
+
+/// Connexion « veilleur » (téléphone, appli fermée) : ne reçoit que des réveils, n'envoie que des pings.
+async fn handle_watch(
+    st: AppState,
+    mut sink: futures_util::stream::SplitSink<WebSocket, Message>,
+    mut stream: futures_util::stream::SplitStream<WebSocket>,
+    user_id: i64,
+    token_hash: String,
+) {
+    let (tx, mut rx) = mpsc::channel::<String>(64);
+    let stop = Arc::new(Notify::new());
+    let id = st.hub.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+    st.hub.add_watcher(user_id, Watcher { id, tx: tx.clone(), token_hash: token_hash.clone(), stop: stop.clone() }).await;
+    let _ = tx.try_send(json!({ "type": "ready", "watch": true }).to_string());
+    drop(tx);
+    let writer = tokio::spawn(async move {
+        while let Some(m) = rx.recv().await {
+            if sink.send(Message::Text(m.into())).await.is_err() {
+                break;
+            }
+        }
+        let _ = sink.close().await;
+    });
+    let mut revalidate = tokio::time::interval(REVALIDATE_EVERY);
+    revalidate.tick().await;
+    let (mut frames, mut window) = (0u32, tokio::time::Instant::now());
+    loop {
+        tokio::select! {
+            _ = stop.notified() => break,
+            _ = revalidate.tick() => {
+                if !matches!(auth::session_by_hash(&st.db, &token_hash).await, Ok(Some(i)) if i == user_id) {
+                    st.hub.kick_watchers(user_id, Some(&token_hash)).await;
+                    break;
+                }
+            }
+            msg = stream.next() => match msg {
+                Some(Ok(Message::Text(t))) => {
+                    if window.elapsed() >= Duration::from_secs(1) {
+                        (frames, window) = (0, tokio::time::Instant::now());
+                    }
+                    frames += 1;
+                    if frames > MAX_FRAMES_PER_SEC {
+                        break;
+                    }
+                    if serde_json::from_str::<Value>(t.as_str()).is_ok_and(|v| v["type"] == "ping") {
+                        st.hub.wake(user_id, &json!({ "type": "pong" })).await;
+                    }
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+    st.hub.remove_watcher(user_id, id).await;
     let abort = writer.abort_handle();
     if tokio::time::timeout(Duration::from_secs(2), writer).await.is_err() {
         abort.abort();
@@ -371,6 +493,11 @@ async fn send_message(st: &AppState, user_id: i64, username: &str, v: &Value) {
             tracing::error!("mise en attente d'un message : {e}");
             return send_error(st, user_id, &id, "server").await;
         }
+        // Le destinataire n'a pas l'appli ouverte : on réveille son téléphone (qui, pas quoi)
+        let name: Option<(String,)> =
+            sqlx::query_as("SELECT display_name FROM users WHERE id = ?").bind(user_id).fetch_optional(&st.db).await.unwrap_or(None);
+        let name = name.map(|(n,)| n).unwrap_or_else(|| username.to_string());
+        st.hub.wake(recipient, &json!({ "type": "wake", "from": username, "name": name })).await;
     }
     st.hub.send_to(user_id, &json!({ "type": "sent", "id": id, "queued": !delivered })).await;
 }
