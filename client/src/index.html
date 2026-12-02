@@ -2653,11 +2653,22 @@ function finishLogin(){
   setLayout(layout);
   sound('online');
   e2eLogin().finally(() => { if (loggedIn) net.connect(); });
+  // Android : le service « Ploc reste connecté » pourra réveiller le téléphone quand l'appli est fermée
+  if (IS_MOBILE) native('watch_set', {server:net.base, token:net.token});
   maybeFirstTuto();
 }
+/* Android : appli en arrière-plan plus de 20 s -> elle se déconnecte (tu apparais « vu il y a… ») et le
+   service veilleur prend le relais pour les notifications ; de retour à l'écran -> reconnexion. */
+let bgTimer = null;
+if (IS_MOBILE) document.addEventListener('visibilitychange', () => {
+  clearTimeout(bgTimer);
+  if (document.hidden){ bgTimer = setTimeout(() => { if (loggedIn && document.hidden) net.disconnect(); }, 20000); }
+  else if (loggedIn && !net.ws){ net.retry = 0; net.connect(); }
+});
 /* Remet l'appli à l'écran de connexion (sans prévenir le serveur) */
 function resetToLogin(){
   loggedIn = false;
+  if (IS_MOBILE) native('watch_clear');
   if (e2eAvailable()) e2e('close').catch(() => {});
   net.disconnect(); net.token = null; net.lost = false; net.pending = {};
   contacts.length = 0; invites.incoming = []; invites.outgoing = [];

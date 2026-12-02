@@ -781,3 +781,45 @@ async fn quotas_et_debit() {
     }).await;
     assert_eq!(closed, Ok(true), "rafale tolérée");
 }
+
+/// Veilleur Android : réveillé quand un message attend (sans le contenu), invisible, muet, révocable.
+#[tokio::test]
+async fn veilleur_android() {
+    let host = spawn_server().await;
+    let c = Client::new();
+    let api = |p: &str| format!("http://{host}{p}");
+    let alice = token_for(&c, &host, "alice").await;
+    let bob = token_for(&c, &host, "bob").await;
+    c.put(api("/api/me")).bearer_auth(&alice).json(&json!({ "display_name": "Alice ✿" })).send().await.unwrap();
+    c.post(api("/api/contacts")).bearer_auth(&alice).json(&json!({ "username": "bob" })).send().await.unwrap();
+    c.post(api("/api/contacts/alice/accept")).bearer_auth(&bob).send().await.unwrap();
+    let mut ws_a = ws_connect(&host, &alice).await;
+
+    // Le téléphone de Bob (appli fermée) ouvre un veilleur : Bob reste hors ligne pour Alice
+    let (mut w, _) = connect_async(format!("ws://{host}/ws")).await.unwrap();
+    ws_send(&mut w, json!({ "type": "auth", "token": bob, "watch": true })).await;
+    assert_eq!(recv_type(&mut w, "ready").await["watch"], true);
+    let list: Value = c.get(api("/api/contacts")).bearer_auth(&alice).send().await.unwrap().json().await.unwrap();
+    assert_eq!(list["contacts"][0]["status"], "offline");
+
+    // Alice écrit : le message attend, le veilleur est réveillé avec le nom, sans le contenu
+    ws_send(&mut ws_a, json!({ "type": "send", "to": "bob", "id": "m1", "payload": "secret" })).await;
+    let wk = recv_type(&mut w, "wake").await;
+    assert_eq!((wk["from"].as_str(), wk["name"].as_str()), (Some("alice"), Some("Alice ✿")));
+    assert!(wk.get("payload").is_none(), "jamais le contenu");
+
+    // Le veilleur ne peut rien envoyer
+    ws_send(&mut w, json!({ "type": "send", "to": "alice", "id": "x", "payload": "depuis le veilleur" })).await;
+    let got = tokio::time::timeout(Duration::from_millis(600), async {
+        loop { if recv_type(&mut ws_a, "message").await["payload"] == "depuis le veilleur" { return true; } }
+    }).await;
+    assert!(got.is_err(), "un veilleur ne doit rien relayer");
+
+    // Bob ouvre l'appli : il reçoit le message en attente normalement
+    let mut ws_b = ws_connect(&host, &bob).await;
+    assert_eq!(recv_type(&mut ws_b, "message").await["payload"], "secret");
+
+    // Déconnexion de tous les appareils : le veilleur est coupé aussi
+    c.post(api("/api/logout_all")).bearer_auth(&bob).send().await.unwrap();
+    assert_eq!(recv_type(&mut w, "error").await["error"], "auth");
+}
