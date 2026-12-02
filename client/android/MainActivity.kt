@@ -42,6 +42,7 @@ class MainActivity : TauriActivity() {
     super.onResume()
     PlocWatchService.clearMessages(this)
     if (PlocWatchService.watchFile(this) != null) askOnce()
+    else PlocWatchService.start(this)   // (arrête le veilleur : déconnecté, ou mode Économie)
   }
 
   override fun onPause() {

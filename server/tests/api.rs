@@ -805,8 +805,18 @@ async fn veilleur_android() {
     // Alice écrit : le message attend, le veilleur est réveillé avec le nom, sans le contenu
     ws_send(&mut ws_a, json!({ "type": "send", "to": "bob", "id": "m1", "payload": "secret" })).await;
     let wk = recv_type(&mut w, "wake").await;
-    assert_eq!((wk["from"].as_str(), wk["name"].as_str()), (Some("alice"), Some("Alice ✿")));
+    assert_eq!((wk["from"].as_str(), wk["name"].as_str(), wk["count"].as_i64()), (Some("alice"), Some("Alice ✿"), Some(1)));
     assert!(wk.get("payload").is_none(), "jamais le contenu");
+    ws_send(&mut ws_a, json!({ "type": "send", "to": "bob", "id": "m2", "payload": "secret 2" })).await;
+    assert_eq!(recv_type(&mut w, "wake").await["count"], 2);
+
+    // Rattrapage : un veilleur qui se reconnecte apprend tout de suite ce qui attend
+    let (mut w2, _) = connect_async(format!("ws://{host}/ws")).await.unwrap();
+    ws_send(&mut w2, json!({ "type": "auth", "token": bob, "watch": true })).await;
+    let r = recv_type(&mut w2, "wake").await;
+    assert_eq!((r["from"].as_str(), r["count"].as_i64()), (Some("alice"), Some(2)));
+    ws_send(&mut w2, json!({ "type": "ping" })).await;
+    recv_type(&mut w2, "pong").await;
 
     // Le veilleur ne peut rien envoyer
     ws_send(&mut w, json!({ "type": "send", "to": "alice", "id": "x", "payload": "depuis le veilleur" })).await;
@@ -818,6 +828,7 @@ async fn veilleur_android() {
     // Bob ouvre l'appli : il reçoit le message en attente normalement
     let mut ws_b = ws_connect(&host, &bob).await;
     assert_eq!(recv_type(&mut ws_b, "message").await["payload"], "secret");
+    assert_eq!(recv_type(&mut ws_b, "message").await["payload"], "secret 2");
 
     // Déconnexion de tous les appareils : le veilleur est coupé aussi
     c.post(api("/api/logout_all")).bearer_auth(&bob).send().await.unwrap();

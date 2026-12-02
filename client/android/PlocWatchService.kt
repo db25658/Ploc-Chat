@@ -39,10 +39,18 @@ class PlocWatchService : Service() {
     fun watchFile(ctx: Context): File? =
       listOf(ctx.dataDir, ctx.filesDir).map { File(it, "watch.json") }.firstOrNull { it.isFile }
 
+    /** Démarre le veilleur si un compte est connecté (et les notifications appli fermée activées), l'arrête sinon */
     fun start(ctx: Context) {
-      if (watchFile(ctx) == null) return
-      try { ContextCompat.startForegroundService(ctx, Intent(ctx, PlocWatchService::class.java)) } catch (_: Exception) {}
+      val i = Intent(ctx, PlocWatchService::class.java)
+      if (watchFile(ctx) == null) { ctx.stopService(i); return }
+      try { ContextCompat.startForegroundService(ctx, i) } catch (_: Exception) {}
     }
+
+    /** Intervalles de ping essayés : on allonge tant que la connexion tient, on raccourcit si elle tombe.
+     *  Chaque ping réveille la radio quelques secondes : c'est le seul vrai coût en batterie. */
+    private val PING_STEPS = longArrayOf(60_000, 180_000, 300_000, 600_000, 900_000)
+    private const val PONG_WAIT = 30_000L
+    private const val OK_TO_GROW = 3
 
     /** L'appli est ouverte : on efface les notifications de messages */
     fun clearMessages(ctx: Context) {
@@ -54,14 +62,41 @@ class PlocWatchService : Service() {
     private fun notifId(from: String) = 1000 + (from.hashCode() and 0xffff)
   }
 
-  private val client = OkHttpClient.Builder()
-    .pingInterval(60, TimeUnit.SECONDS)   // garde la connexion ouverte à travers box et opérateurs
-    .readTimeout(0, TimeUnit.MILLISECONDS)
-    .build()
+  // Pas de ping automatique d'OkHttp : on les envoie nous-mêmes, à un rythme qui s'adapte au réseau
+  private val client = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build()
   private val main = Handler(Looper.getMainLooper())
   private var ws: WebSocket? = null
   private var retry = 0
   private var stopping = false
+  private var ready = false
+  private var okAtStep = 0
+  private val prefs by lazy { getSharedPreferences("ploc", MODE_PRIVATE) }
+  private var step: Int
+    get() = prefs.getInt("ping_step", 0).coerceIn(0, PING_STEPS.size - 1)
+    set(v) = prefs.edit().putInt("ping_step", v.coerceIn(0, PING_STEPS.size - 1)).apply()
+
+  private val pingTask = Runnable {
+    val s = ws ?: return@Runnable
+    s.send("{\"type\":\"ping\"}")
+    main.postDelayed(pongTimeout, PONG_WAIT)
+  }
+  /** Pas de réponse : la box ou l'opérateur a coupé la connexion en silence -> rythme plus court */
+  private val pongTimeout = Runnable {
+    step = step - 1
+    okAtStep = 0
+    ws?.cancel()
+  }
+
+  private fun schedulePing() {
+    main.removeCallbacks(pingTask)
+    main.postDelayed(pingTask, PING_STEPS[step])
+  }
+
+  private fun onPong() {
+    main.removeCallbacks(pongTimeout)
+    if (++okAtStep >= OK_TO_GROW && step < PING_STEPS.size - 1) { step = step + 1; okAtStep = 0 }
+    schedulePing()
+  }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -118,8 +153,9 @@ class PlocWatchService : Service() {
       override fun onMessage(webSocket: WebSocket, text: String) {
         val v = try { JSONObject(text) } catch (_: Exception) { return }
         when (v.optString("type")) {
-          "ready" -> retry = 0
-          "wake" -> main.post { notifyMessage(v.optString("from"), v.optString("name")) }
+          "ready" -> main.post { retry = 0; ready = true; okAtStep = 0; schedulePing() }
+          "pong" -> main.post { onPong() }
+          "wake" -> main.post { notifyMessage(v.optString("from"), v.optString("name"), v.optInt("count", 0)) }
           // session expirée ou révoquée : on s'arrête (l'appli redemandera la connexion)
           "error" -> if (v.optString("error") == "auth") main.post { f.delete(); stopNow() }
         }
@@ -131,6 +167,10 @@ class PlocWatchService : Service() {
 
   private fun reconnectLater(dead: WebSocket) {
     if (ws !== dead || stopping) return
+    main.removeCallbacks(pingTask); main.removeCallbacks(pongTimeout)
+    // connexion établie puis tombée : le rythme était peut-être trop long pour ce réseau
+    if (ready) { step = step - 1; okAtStep = 0 }
+    ready = false
     ws = null
     val wait = minOf(300_000L, 2_000L shl minOf(retry++, 7))
     main.postDelayed({ if (ws == null && !stopping) connect() }, wait)
@@ -143,9 +183,10 @@ class PlocWatchService : Service() {
     stopSelf()
   }
 
-  private fun notifyMessage(from: String, name: String) {
+  /** count : nombre de messages de ce contact qui t'attendent (donné par le serveur) */
+  private fun notifyMessage(from: String, name: String, count: Int) {
     if (from.isEmpty()) return
-    val n = (unread[from] ?: 0) + 1
+    val n = if (count > 0) count else (unread[from] ?: 0) + 1
     unread[from] = n
     val who = name.ifBlank { from }.take(60)
     val notif = NotificationCompat.Builder(this, CH_MESSAGES)
