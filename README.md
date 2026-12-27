@@ -38,13 +38,13 @@ Et aussi : pseudos à rallonge, polices et couleurs pour chacun, émoticônes ma
 
 ## Et dans ta poche
 
-<table>
-<tr>
-<td width="30%"><img src="site/img/android-liste.webp" alt="La liste de contacts sur Android"></td>
-<td width="30%"><img src="site/img/android-chat.webp" alt="Une conversation sur Android"></td>
-<td width="40%">Le même compte et les mêmes contacts que sur ton PC.<br><br>Ploc te prévient des nouveaux messages même quand l'appli est fermée, <b>sans aucun service Google</b> : ton téléphone ne parle qu'au serveur de Ploc.<br><br>Il faut Android 7 ou plus récent. iPhone : plus tard.</td>
-</tr>
-</table>
+Le même compte et les mêmes contacts que sur ton PC. Ploc te prévient des nouveaux messages même quand l'appli est fermée, **sans aucun service Google** : ton téléphone ne parle qu'au serveur de Ploc.
+
+<p align="center">
+<img src="site/img/android-liste.webp" width="260" alt="La liste de contacts sur Android">
+&nbsp;&nbsp;
+<img src="site/img/android-chat.webp" width="260" alt="Une conversation sur Android">
+</p>
 
 ## Verrouillé par tous les bouts
 
@@ -64,21 +64,17 @@ Tu peux aussi activer la double authentification, et comparer les empreintes de 
 
 ## Installer
 
-| | |
-|---|---|
-| **[Windows, installeur](https://ploc.chat/telecharger/Ploc-setup.exe)** | Windows 10 et 11, sans droits administrateur. Se met à jour tout seul. |
-| **[Windows, portable](https://ploc.chat/telecharger/Ploc-portable.exe)** | Un seul fichier, rien à installer. |
-| **[Android](https://github.com/db25658/Ploc-Chat/releases/latest/download/Ploc-android.apk)** | Une APK signée. Autorise ton navigateur à installer des applis, une seule fois. |
+- **[Windows, installeur](https://ploc.chat/telecharger/Ploc-setup.exe)** : Windows 10 et 11, sans droits administrateur. Se met à jour tout seul.
+- **[Windows, portable](https://ploc.chat/telecharger/Ploc-portable.exe)** : un seul fichier, rien à installer.
+- **[Android](https://github.com/db25658/Ploc-Chat/releases/latest/download/Ploc-android.apk)** : Android 7 ou plus récent. Autorise ton navigateur à installer des applis, une seule fois. iPhone : plus tard.
 
 Windows peut afficher « Windows a protégé votre ordinateur », car l'appli n'a pas encore de certificat Microsoft. Clique sur « Informations complémentaires », puis « Exécuter quand même ». Les empreintes SHA-256 sont sur [ploc.chat](https://ploc.chat/#telecharger).
 
 ## Où ça en est
 
-| | |
-|---|---|
-| ✅ | Windows et Android, conversations à deux chiffrées, double authentification, contacts bloqués ou muets, mises à jour signées |
-| 🚧 | Envoyer des fichiers, et ses propres émoticônes et clins d'œil |
-| 💭 | iPhone, un compte sur plusieurs appareils à la fois, connexion sans envoyer le mot de passe (OPAQUE) |
+- ✅ **Déjà là** : Windows et Android, conversations à deux chiffrées, double authentification, contacts bloqués ou muets, mises à jour signées.
+- 🚧 **En chantier** : envoyer des fichiers, et ses propres émoticônes et clins d'œil.
+- 💭 **Plus tard** : iPhone, un compte sur plusieurs appareils à la fois, connexion sans envoyer le mot de passe (OPAQUE).
 
 ## Mettre les mains dans le code
 
