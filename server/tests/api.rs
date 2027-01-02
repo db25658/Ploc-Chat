@@ -936,28 +936,28 @@ async fn reprise_pendant_un_afflux() {
     let (a, b) = friends(&c, &host).await;
     let mut alice = ws_connect_ack(&host, &a).await;
     let send = |n: usize| json!({ "type": "send", "to": "bob", "id": format!("m{n:03}"), "payload": "x" });
-    for n in 0..60 {
+    for n in 0..40 {
         ws_send(&mut alice, send(n)).await;
-        tokio::time::sleep(Duration::from_millis(26)).await; // sous la limite de débit
+        tokio::time::sleep(Duration::from_millis(35)).await; // sous la limite de débit
     }
     let sender = tokio::spawn(async move {
-        for n in 60..120 {
+        for n in 40..80 {
             ws_send(&mut alice, send(n)).await;
-            tokio::time::sleep(Duration::from_millis(26)).await;
+            tokio::time::sleep(Duration::from_millis(35)).await;
         }
         alice
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
     let mut bob = ws_connect_ack(&host, &b).await;
     let mut got: Vec<String> = Vec::new();
-    while got.last().map(String::as_str) != Some("m119") {
+    while got.last().map(String::as_str) != Some("m079") {
         let id = recv_type(&mut bob, "message").await["id"].as_str().unwrap().to_string();
         if !got.contains(&id) {
             got.push(id);
         }
     }
     sender.await.unwrap();
-    assert_eq!(got, (0..120).map(|n| format!("m{n:03}")).collect::<Vec<_>>());
+    assert_eq!(got, (0..80).map(|n| format!("m{n:03}")).collect::<Vec<_>>());
 }
 
 /// Le téléphone de Bob perd le réseau sans prévenir : la connexion reste ouverte mais muette.

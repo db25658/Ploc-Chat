@@ -682,9 +682,11 @@ async fn wake_for(st: &AppState, sender: i64, username: &str, recipient: i64) {
 /// accusés ; pour une ancienne, chaque page est effacée une fois entièrement passée à la connexion.
 async fn flush_pending(st: &AppState, user_id: i64, conn_id: u64, acks: bool) {
     // Par pages : la file n'est jamais chargée en entier.
-    let mut live = false;
     let mut after = 0i64;
     loop {
+        // Pendant la lecture, aucun message ne peut s'enregistrer : quand la file est vide, on passe en
+        // direct sans qu'un nouveau message puisse doubler un plus ancien.
+        let writing = if acks { Some(st.hub.last_mid.lock().await) } else { None };
         let rows: Vec<(i64, String, String, String, i64)> = match sqlx::query_as(
             "SELECT p.id, u.username, p.client_id, p.payload, p.sent_at
              FROM pending_messages p JOIN users u ON u.id = p.sender_id
@@ -702,6 +704,11 @@ async fn flush_pending(st: &AppState, user_id: i64, conn_id: u64, acks: bool) {
                 return;
             }
         };
+        if acks && rows.is_empty() {
+            st.hub.set_live(user_id, conn_id).await;
+            return;
+        }
+        drop(writing);
         let full_page = rows.len() as i64 == FLUSH_PAGE;
         let count = rows.len();
         let (mut last_delivered, mut delivered) = (None, 0);
@@ -720,15 +727,6 @@ async fn flush_pending(st: &AppState, user_id: i64, conn_id: u64, acks: bool) {
                 return; // connexion perdue : le reste attend toujours dans la base
             }
             after = last_delivered.unwrap_or(after);
-            if !full_page {
-                if live {
-                    return;
-                }
-                // Les nouveaux messages peuvent partir en direct ; un dernier passage ramasse ceux
-                // enregistrés juste avant cette ligne
-                live = true;
-                st.hub.set_live(user_id, conn_id).await;
-            }
             continue;
         }
         let Some(last) = last_delivered else { return };
