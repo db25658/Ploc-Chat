@@ -616,6 +616,12 @@ html.mobile .ctab{padding-top:5px;padding-bottom:5px}
     <div class="wbody"><div class="dlg"><div id="trBody" style="grid-column:1/-1;line-height:1.45"></div><div class="dlgbtns" id="trBtns"></div></div></div>
   </div>
 
+  <!-- Téléphone seulement : sur PC, le tuto est une fenêtre à part -->
+  <div class="win" id="wTuto" hidden style="left:0;top:0;width:100%;height:100%">
+    <div class="titlebar"><span class="ttext">Tuto Ploc</span><div class="tbtns"><button class="tb close" title="Fermer"></button></div></div>
+    <div class="wbody" id="tutoBody" style="overflow:auto;flex:1;min-height:0"></div>
+  </div>
+
   <div class="win dialog" id="wAsk" role="alertdialog" aria-labelledby="askTitle" aria-describedby="askText" hidden style="width:380px">
     <div class="titlebar"><span class="ttext" id="askTitle">Ploc</span><div class="tbtns"><button class="tb close" title="Fermer"></button></div></div>
     <div class="wbody"><div class="dlg">
@@ -1362,7 +1368,10 @@ function openChat(id){
   else if (IS_MOBILE && !(history.state && history.state.chat)) history.pushState({chat:1}, '');
 }
 function backToList(){ current = null; renderTabs(); renderContacts(); renderTasks(); }
-if (IS_MOBILE) window.addEventListener('popstate', () => { if (current) backToList(); });
+if (IS_MOBILE) window.addEventListener('popstate', () => {
+  if (!$('#wTuto').hidden && !(history.state && history.state.tuto)) return hideWin($('#wTuto'));
+  if (current) backToList();
+});
 setInterval(() => { if (contacts.some(c => c.status === 'offline' && c.lastSeen)){ renderContacts(); renderChatSeen(); } }, 60000);
 
 /* Affiche la conversation d'un onglet */
@@ -2299,7 +2308,10 @@ const net = {
 };
 
 setInterval(() => net.check(), 30000);
-window.addEventListener('online', () => net.check());
+window.addEventListener('online', () => {
+  // réseau revenu : on n'attend pas la prochaine tentative (jusqu'à 30 s)
+  if (net.wsWanted && !net.ws){ net.retry = 0; net.connect(); } else net.check();
+});
 /* Derniers messages traités (leur numéro seulement), gardés entre deux lancements de l'appli */
 const KEEP = Symbol('à garder sur le serveur');
 const midsKey = () => 'papote.mids.' + me.username;
@@ -2307,7 +2319,36 @@ function seenMids(){ try { const l = JSON.parse(localStorage.getItem(midsKey()))
 function rememberMid(mid){ try { localStorage.setItem(midsKey(), JSON.stringify([...seenMids(), mid].slice(-1000))); } catch {} }
 
 /* ---- Tuto : une vraie fenêtre à part (sans aucun droit dans l'appli), ouverte d'office la première fois ---- */
+/* Téléphone : pas de deuxième fenêtre, window.open remplacerait l'appli (conversations perdues). La page
+   du tuto est donc affichée dans une fenêtre de Ploc, isolée par un « shadow root », sans ses scripts. */
+async function openTutoMobile(){
+  const w = $('#wTuto'), box = $('#tutoBody');
+  if (!w.hidden) return focusWin(w);
+  if (!box.shadowRoot){
+    let page;
+    try { page = new DOMParser().parseFromString(await (await fetch('tuto.html')).text(), 'text/html'); }
+    catch { return toast("Impossible d'ouvrir le tuto.", null); }
+    if (box.shadowRoot) return;   // deux appuis rapprochés
+    page.querySelectorAll('script').forEach(s => s.remove());
+    const css = page.querySelector('style');
+    css.textContent = css.textContent.replace(/:root((?:\[[^\]]+\])*)/g, (_, a) => a ? `:host(${a})` : ':host');
+    const root = box.attachShadow({mode:'open'});
+    root.append(css, page.body);
+    // sommaire : on défile, sans toucher à l'historique (la touche Retour doit fermer le tuto)
+    root.addEventListener('click', e => {
+      const a = e.target.closest('a[href^="#"]'); if (!a) return;
+      e.preventDefault();
+      const t = root.getElementById(a.getAttribute('href').slice(1)); if (t) t.scrollIntoView();
+    });
+  }
+  box.toggleAttribute('data-dark', !!ui.dark);
+  box.dataset.os = ui.os === 'seven' ? 'seven' : 'xp';
+  history.pushState({...history.state, tuto:1}, '');
+  showWin(w); box.scrollTop = 0;
+}
+$('#wTuto .tb.close').onclick = () => { if (history.state && history.state.tuto) history.back(); else hideWin($('#wTuto')); };
 function openTuto(){
+  if (IS_MOBILE) return openTutoMobile();
   const w = window.open('tuto.html', 'papote-tuto', 'width=780,height=720');
   if (!w) toast("Impossible d'ouvrir le tuto.", null);
 }
