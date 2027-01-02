@@ -616,6 +616,14 @@ html.mobile .ctab{padding-top:5px;padding-bottom:5px}
     <div class="wbody"><div class="dlg"><div id="trBody" style="grid-column:1/-1;line-height:1.45"></div><div class="dlgbtns" id="trBtns"></div></div></div>
   </div>
 
+  <div class="win dialog" id="wAsk" role="alertdialog" aria-labelledby="askTitle" aria-describedby="askText" hidden style="width:380px">
+    <div class="titlebar"><span class="ttext" id="askTitle">Ploc</span><div class="tbtns"><button class="tb close" title="Fermer"></button></div></div>
+    <div class="wbody"><div class="dlg">
+      <div style="grid-column:1/-1;display:flex;gap:12px;align-items:flex-start"><span id="askIcon" style="flex:none"></span><div id="askText" style="line-height:1.45;white-space:pre-line;overflow-wrap:anywhere;min-width:0"></div></div>
+      <div class="dlgbtns"><button class="xpbtn" id="askOk">OK</button><button class="xpbtn" id="askNo">Annuler</button></div>
+    </div></div>
+  </div>
+
   <div class="win dialog" id="wFont" hidden>
     <div class="titlebar"><span class="ttext">Changer la police</span><div class="tbtns"><button class="tb close" title="Fermer"></button></div></div>
     <div class="wbody">
@@ -1264,7 +1272,28 @@ function showWin(w){
 }
 function hideWin(w){
   if (w === wChat && chatPop){ reclaimChat(false); return; }
-  w.hidden = true; w.classList.remove('active'); renderTasks(); }
+  w.hidden = true; w.classList.remove('active'); renderTasks();
+  if (w.id === 'wAsk') askDone(false);   // fermée par la croix, Échap ou la déconnexion : c'est non
+}
+/* Message ou question, dans une fenêtre Ploc. Jamais alert() ni confirm() : le moteur web y affiche
+   « tauri.localhost indique ». Rend true si accepté, false sinon. Texte brut, jamais de HTML. */
+let askResolve = null;
+function askDone(yes){ const f = askResolve; askResolve = null; if (f) f(yes); }
+function askBox(title, text, yes){
+  askDone(false);   // une seule question à la fois
+  const w = $('#wAsk');
+  $('#askTitle').textContent = title; $('#askText').textContent = text;
+  $('#askIcon').innerHTML = mascot(BRAND, 40);
+  $('#askOk').textContent = yes || 'OK'; $('#askNo').hidden = !yes;
+  showWin(w);
+  // action sensible : Entrée tapée trop vite annule au lieu de valider
+  setTimeout(() => $(yes ? '#askNo' : '#askOk').focus(), 30);
+  return new Promise(ok => { askResolve = ok; });
+}
+const inform = text => askBox('Ploc', text);
+$('#askOk').onclick = () => { askDone(true); hideWin($('#wAsk')); };
+$('#askNo').onclick = () => hideWin($('#wAsk'));
+$('#wAsk').addEventListener('keydown', e => { if (e.key === 'Escape') hideWin($('#wAsk')); });
 function renderTasks(){
   const name = current ? byId(current).name : '';
   const items = layout === 'unified'
@@ -1573,7 +1602,7 @@ function wizzFrom(id){
 
 /* Clins d'œil : envoi / réception (seulement ceux livrés avec Ploc pour l'instant) */
 function sendWink(w){
-  if (!current){ alert("Ouvre d'abord une conversation avec quelqu'un !"); return; }
+  if (!current){ inform("Ouvre d'abord une conversation avec quelqu'un !"); return; }
   if (current === NOTES){ hideWin(wWink); return toast("Les clins d'œil, c'est pour les autres 😉", null); }
   if (w.gif){ toast("Les clins d'œil GIF perso ne peuvent pas encore être envoyés : ça arrive avec l'envoi de fichiers.", null); return; }
   hideWin(wWink); showWin(chatWin());
@@ -1630,7 +1659,7 @@ onChat('click', '#emoPanel', e => {
   if (b){ input.setRangeText(b.dataset.k, input.selectionStart, input.selectionEnd, 'end'); input.focus(); return; }
   if (e.target.id === 'emoAdd'){
     const f = $('#emoFile').files[0], k = $('#emoKey').value.trim().toLowerCase();
-    if (!f || !k){ alert('Choisis une image ET un raccourci.'); return; }
+    if (!f || !k){ inform('Choisis une image ET un raccourci.'); return; }
     custom[k] = URL.createObjectURL(f);
     renderEmoPanel(); renderMe();
   }
@@ -1836,7 +1865,7 @@ $('#contacts').addEventListener('contextmenu', e => {
   popupMenu(e.clientX, e.clientY, items);
 });
 async function clearNotes(){
-  if (!confirm('Effacer toutes tes notes ? Elles ne sont gardées nulle part ailleurs : c\'est définitif.')) return;
+  if (!await askBox('Effacer tes notes', 'Effacer toutes tes notes ? Elles ne sont gardées nulle part ailleurs : c\'est définitif.', 'Effacer')) return;
   try { await e2e('notes_clear'); } catch (err) { return toast(esc(err.message || String(err)), null); }
   notesLoaded = false; delete convs[NOTES];
   if (tabs.includes(NOTES)) closeTab(NOTES);
@@ -1850,7 +1879,7 @@ function toggleMute(id){
 }
 async function blockUser(id){
   const c = byId(id), name = c ? c.name : id;
-  if (!confirm(`Bloquer ${name} ?\n\nIl ou elle ne pourra plus t'écrire, t'inviter, ni voir quand tu es en ligne. Il ou elle n'en sera pas prévenu(e).\nTu pourras le débloquer quand tu veux (clic droit dans « Bloqués »).`)) return;
+  if (!await askBox('Bloquer un contact', `Bloquer ${name} ?\n\nIl ou elle ne pourra plus t'écrire, t'inviter, ni voir quand tu es en ligne. Il ou elle n'en sera pas prévenu(e).\nTu pourras le débloquer quand tu veux (clic droit dans « Bloqués »).`, 'Bloquer')) return;
   try { await net.api('POST', `/api/blocks/${encodeURIComponent(id)}`); } catch (e) { return toast(esc(e.message), null); }
   if (tabs.includes(id)) closeTab(id);
   await refreshContacts();
@@ -1863,7 +1892,7 @@ async function unblockUser(id){
 }
 async function removeContact(id){
   const c = byId(id), name = c ? c.name : id;
-  if (!confirm(`Retirer ${name} de tes contacts ?\n\nVous ne pourrez plus vous écrire. Pour reparler, il faudra se réinviter.`)) return;
+  if (!await askBox('Retirer un contact', `Retirer ${name} de tes contacts ?\n\nVous ne pourrez plus vous écrire. Pour reparler, il faudra se réinviter.`, 'Retirer')) return;
   try { await net.api('DELETE', `/api/contacts/${encodeURIComponent(id)}`); } catch (e) { return toast(esc(e.message), null); }
   if (tabs.includes(id)) closeTab(id);
   if (e2eAvailable()) e2e('reset', {peer:id}).catch(() => {});
@@ -2749,6 +2778,7 @@ function setBgNotif(on){
 /* Remet l'appli à l'écran de connexion (sans prévenir le serveur) */
 function resetToLogin(){
   loggedIn = false;
+  hideWin($('#wAsk'));
   if (IS_MOBILE) native('watch_clear');
   if (e2eAvailable()) e2e('close').catch(() => {});
   net.disconnect(); net.token = null; net.lost = false; net.outbox.clear(); net.acks = []; me.fingerprint = null;
@@ -2973,7 +3003,7 @@ $('#acSeen').onchange = async e => {
   catch (err) { e.target.checked = !e.target.checked; acMsg(esc(err.message)); }
 };
 $('#acLogoutAll').onclick = async () => {
-  if (!confirm('Fermer toutes tes sessions, y compris celle-ci ?')) return;
+  if (!await askBox('Déconnexion partout', 'Fermer toutes tes sessions, y compris celle-ci ?', 'Tout fermer')) return;
   try { await net.api('POST', '/api/logout_all'); } catch (e) { return acMsg(e.message); }
   forgetSession(); hideWin(wAccount); resetToLogin(); lgError('');
   toast('Toutes tes sessions sont fermées. Reconnecte-toi ici quand tu veux.', null);
@@ -2992,7 +3022,7 @@ $('#acDelete').onclick = () => askConfirm('Supprimer définitivement mon compte'
 $('#acClose').onclick = () => hideWin(wAccount);
 $('#acRotate').onclick = async () => {
   if (!e2eAvailable()) return acMsg("Le chiffrement n'est disponible que dans l'appli Ploc.");
-  if (!confirm("Générer une nouvelle empreinte ?\n\nToutes tes connexions sécurisées seront refaites. Chacun de tes contacts verra que ta clé a changé : pensez à recomparer vos empreintes.")) return;
+  if (!await askBox("Nouvelle empreinte", "Générer une nouvelle empreinte ?\n\nToutes tes connexions sécurisées seront refaites. Chacun de tes contacts verra que ta clé a changé : pensez à recomparer vos empreintes.", "Générer")) return;
   let r;
   try { r = await e2e('rotate'); await e2eReplenish(true); }
   catch (err) { return acMsg('Impossible : ' + (err.message || String(err))); }
