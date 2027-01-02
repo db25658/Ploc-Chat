@@ -43,6 +43,8 @@ pub struct AppState {
     pub limiter: Arc<Limiter>,
     /// Par adresse IP : inscriptions, et échecs de connexion tous comptes confondus
     pub ip_limiter: Arc<Limiter>,
+    /// Rythme des pings vers les applis connectées (raccourci dans les tests)
+    pub ping_every: Duration,
 }
 
 impl AppState {
@@ -52,6 +54,7 @@ impl AppState {
             hub: Arc::new(ws::Hub::default()),
             limiter: Arc::new(Limiter::default()),
             ip_limiter: Arc::new(Limiter::default()),
+            ping_every: ws::PING_EVERY,
         }
     }
 }
@@ -234,6 +237,7 @@ pub fn spawn_cleanup(state: AppState) {
         let mut every_hour = tokio::time::interval(Duration::from_secs(3600));
         loop {
             every_hour.tick().await;
+            state.hub.forget_recent().await;
             let cutoff = now() - 30 * 24 * 3600;
             if let Err(e) = sqlx::query("DELETE FROM pending_messages WHERE sent_at < ?").bind(cutoff).execute(&state.db).await {
                 tracing::error!("ménage des messages : {e}");

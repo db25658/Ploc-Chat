@@ -79,7 +79,7 @@ Les routes protégées attendent l'en-tête `Authorization: Bearer <jeton>`.
 - Les comptes : identifiant, pseudo, message perso, image perso, et seulement des **empreintes Argon2id** du mot de passe et de la phrase de récupération.
 - Les sessions : seulement l'**empreinte** du jeton, jamais le jeton lui-même.
 - Les contacts et les invitations.
-- Les messages **en attente** de livraison : contenu opaque (chiffré par les applis), **supprimé dès la livraison**, ou au bout de 30 jours.
+- Les messages **en attente** de livraison : contenu opaque (chiffré par les applis), **supprimé dès que l'appli du destinataire confirme l'avoir reçu**, ou au bout de 30 jours.
 - Pas d'email, pas de numéro, pas d'historique des conversations.
 
 Base de données : SQLite pour l'instant (zéro installation), PostgreSQL envisagé plus tard.

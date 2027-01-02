@@ -9,16 +9,23 @@
 //!    - `{"type":"send","to":"kevin93","id":"…","payload":"…"}` : relaie un message à un contact ;
 //!      avec `"ephemeral":true` (ex. « est en train d'écrire »), il n'est jamais mis en attente :
 //!      livré tout de suite, ou oublié si le contact est déconnecté ;
+//!    - `{"type":"ack","mids":[…]}` : ces messages sont bien arrivés, le serveur peut les effacer ;
 //!    - `{"type":"ping"}`.
 //!
+//! Accusés de réception : une appli qui s'annonce avec `"ack":true` reçoit chaque message avec un numéro
+//! (`mid`). Il est écrit dans la base AVANT d'être envoyé, et n'est effacé qu'à réception de son accusé :
+//! une connexion morte sans prévenir (téléphone qui perd le réseau) ne fait donc rien perdre. Sans accusé,
+//! il est renvoyé à la reconnexion ; l'appli ignore les doublons. Les anciennes applis, sans `ack`, gardent
+//! l'ancien fonctionnement (effacé dès l'envoi).
+//!
 //! Le `payload` est opaque pour le serveur (il sera chiffré de bout en bout par MLS). S'il ne peut pas
-//! être livré tout de suite, il attend dans la base, puis est supprimé dès sa livraison.
+//! être livré tout de suite, il attend dans la base, puis est supprimé une fois livré.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::atomic::{AtomicU64, Ordering},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -30,7 +37,7 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, Notify, RwLock};
+use tokio::sync::{mpsc, Mutex, Notify, RwLock};
 
 use crate::{auth, db, now, AppState};
 
@@ -48,6 +55,14 @@ const MAX_PENDING_BYTES_PER_RECIPIENT: i64 = 20 * 1024 * 1024;
 /// Reprise des messages en attente : par pages (jamais toute la file en mémoire).
 const FLUSH_PAGE: i64 = 200;
 const MAX_CLIENT_ID: usize = 64;
+/// Derniers messages acceptés, par expéditeur : un envoi répété (l'appli n'avait pas reçu notre « sent »
+/// avant une coupure) est reconnu et n'est pas transmis deux fois.
+const MAX_RECENT_IDS: usize = 200;
+/// Accusés de réception acceptés dans une seule trame.
+const MAX_ACKS: usize = 1000;
+/// Rythme des pings envoyés à chaque appli. Sans aucun signe de vie pendant 2,5 fois ce délai, la
+/// connexion est considérée comme morte et coupée.
+pub const PING_EVERY: Duration = Duration::from_secs(30);
 
 struct Conn {
     conn_id: u64,
@@ -57,6 +72,18 @@ struct Conn {
     token_hash: String,
     /// Arrête la lecture : plus aucune trame n'est traitée après une révocation ou un remplacement
     stop: Arc<Notify>,
+    /// L'appli confirme la réception des messages
+    acks: bool,
+    /// Messages en attente déjà remis : les nouveaux peuvent partir en direct (dans l'ordre)
+    live: bool,
+}
+
+/// Ce qu'est devenu un message enregistré qu'on a tenté de transmettre en direct
+enum Live {
+    Sent,
+    /// Connecté, mais encore en train de recevoir les messages en attente : il suivra avec eux
+    Held,
+    Absent,
 }
 
 /// Fréquence à laquelle une connexion ouverte revérifie que sa session existe toujours (expiration…)
@@ -71,6 +98,10 @@ pub struct Hub {
     /// (qui a écrit), jamais le contenu : les messages restent en attente jusqu'à l'ouverture de l'appli.
     watchers: RwLock<HashMap<i64, Vec<Watcher>>>,
     next_id: AtomicU64,
+    /// Dernier numéro de message attribué. Le verrou est gardé pendant l'écriture : les numéros arrivent
+    /// dans la base dans l'ordre, et la reprise des messages en attente ne peut pas en sauter un.
+    last_mid: Mutex<i64>,
+    recent: Mutex<HashMap<i64, VecDeque<(i64, String)>>>,
 }
 
 struct Watcher {
@@ -84,9 +115,13 @@ struct Watcher {
 const MAX_WATCHERS: usize = 3;
 
 impl Hub {
-    async fn register(&self, user_id: i64, tx: mpsc::Sender<String>, status: String, token_hash: String, stop: Arc<Notify>) -> u64 {
-        let conn_id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let old = self.conns.write().await.insert(user_id, Conn { conn_id, tx, status, token_hash, stop });
+    fn new_conn_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    async fn register(&self, user_id: i64, conn: Conn) -> u64 {
+        let conn_id = conn.conn_id;
+        let old = self.conns.write().await.insert(user_id, conn);
         if let Some(old) = old {
             // Connexion depuis un autre endroit : l'ancienne est prévenue puis fermée.
             let _ = old.tx.try_send(json!({ "type": "replaced" }).to_string());
@@ -201,6 +236,51 @@ impl Hub {
         false
     }
 
+    /// Connecté avec une ancienne appli, qui ne confirme pas ce qu'elle reçoit ?
+    async fn is_legacy(&self, user_id: i64) -> bool {
+        self.conns.read().await.get(&user_id).is_some_and(|c| !c.acks)
+    }
+
+    /// Transmet en direct un message déjà enregistré.
+    async fn send_stored(&self, user_id: i64, msg: &Value) -> Live {
+        match self.conns.read().await.get(&user_id).map(|c| c.acks && c.live) {
+            None => return Live::Absent,
+            Some(false) => return Live::Held,
+            Some(true) => {}
+        }
+        if self.send_to(user_id, msg).await { Live::Sent } else { Live::Absent }
+    }
+
+    async fn set_live(&self, user_id: i64, conn_id: u64) {
+        if let Some(c) = self.conns.write().await.get_mut(&user_id).filter(|c| c.conn_id == conn_id) {
+            c.live = true;
+        }
+    }
+
+    /// Ce message de cet expéditeur a-t-il déjà été accepté ?
+    async fn already_accepted(&self, sender: i64, recipient: i64, id: &str) -> bool {
+        !id.is_empty()
+            && self.recent.lock().await.get(&sender).is_some_and(|l| l.iter().any(|(r, i)| *r == recipient && i == id))
+    }
+
+    async fn accepted(&self, sender: i64, recipient: i64, id: &str) {
+        if id.is_empty() {
+            return;
+        }
+        let mut all = self.recent.lock().await;
+        let list = all.entry(sender).or_default();
+        if list.len() >= MAX_RECENT_IDS {
+            list.pop_front();
+        }
+        list.push_back((recipient, id.to_string()));
+    }
+
+    /// Oublie les derniers envois des comptes déconnectés (appelé par le ménage horaire).
+    pub async fn forget_recent(&self) {
+        let conns = self.conns.read().await;
+        self.recent.lock().await.retain(|id, _| conns.contains_key(id));
+    }
+
     /// Comme `send_to`, mais attend qu'il y ait de la place (reprise des messages en attente).
     async fn send_to_wait(&self, user_id: i64, msg: &Value) -> bool {
         let Some(tx) = self.conns.read().await.get(&user_id).map(|c| c.tx.clone()) else { return false };
@@ -274,10 +354,31 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
     // 2. Enregistrement : tout ce qui part vers l'appli passe par ce canal
     let (tx, mut rx) = mpsc::channel::<String>(CHANNEL_CAP);
     let stop = Arc::new(Notify::new());
-    let conn_id = st.hub.register(user_id, tx, status.clone(), token_hash.clone(), stop.clone()).await;
+    let acks = hello["ack"].as_bool() == Some(true);
+    let conn = Conn {
+        conn_id: st.hub.new_conn_id(),
+        tx,
+        status: status.clone(),
+        token_hash: token_hash.clone(),
+        stop: stop.clone(),
+        acks,
+        live: false,
+    };
+    let conn_id = st.hub.register(user_id, conn).await;
+    let ping_every = st.ping_every;
     let writer = tokio::spawn(async move {
-        while let Some(m) = rx.recv().await {
-            if sink.send(Message::Text(m.into())).await.is_err() {
+        // Pings du protocole WebSocket : le moteur web y répond tout seul, même dans les anciennes applis
+        let mut ping = tokio::time::interval(ping_every);
+        ping.tick().await;
+        loop {
+            let m = tokio::select! {
+                m = rx.recv() => match m {
+                    Some(m) => Message::Text(m.into()),
+                    None => break,
+                },
+                _ = ping.tick() => Message::Ping(Default::default()),
+            };
+            if sink.send(m).await.is_err() {
                 break;
             }
         }
@@ -285,7 +386,7 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
     });
 
     st.hub.send_to(user_id, &json!({ "type": "ready", "username": username })).await;
-    flush_pending(&st, user_id).await;
+    flush_pending(&st, user_id, conn_id, acks).await;
     notify_contacts(&st, user_id, &json!({ "type": "presence", "user": username, "status": status })).await;
 
     // 3. Boucle de lecture : s'arrête à la fermeture, à la révocation de la session (stop), ou si la
@@ -293,8 +394,12 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
     let mut revalidate = tokio::time::interval(REVALIDATE_EVERY);
     revalidate.tick().await;
     let (mut frames, mut window) = (0u32, tokio::time::Instant::now());
+    let silence = ping_every * 5 / 2;
+    let mut alive = tokio::time::Instant::now();
     loop {
         tokio::select! {
+            // plus aucun signe de vie (ni message, ni réponse aux pings) : connexion morte
+            _ = tokio::time::sleep_until(alive + silence) => break,
             _ = stop.notified() => break,
             _ = revalidate.tick() => {
                 if !matches!(auth::session_by_hash(&st.db, &token_hash).await, Ok(Some(id)) if id == user_id) {
@@ -302,7 +407,7 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
                     break;
                 }
             }
-            msg = stream.next() => match msg {
+            msg = stream.next() => { alive = tokio::time::Instant::now(); match msg {
                 Some(Ok(Message::Text(t))) => {
                     // débit : au-delà de MAX_FRAMES_PER_SEC trames en une seconde, on coupe
                     if window.elapsed() >= Duration::from_secs(1) {
@@ -317,20 +422,39 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 Some(Ok(_)) => {}
-            },
+            } },
         }
     }
 
     // 4. Déconnexion
     // (en « apparaître hors ligne », les contacts le croient déjà parti : rien à annoncer ni à noter)
-    if st.hub.unregister(user_id, conn_id).await.is_some_and(|s| s != "offline") {
-        went_offline(&st, user_id, &username).await;
+    if let Some(last) = st.hub.unregister(user_id, conn_id).await {
+        if last != "offline" {
+            went_offline(&st, user_id, &username).await;
+        }
+        // Messages envoyés mais jamais confirmés : le téléphone, lui, est peut-être joignable par son veilleur
+        for w in waiting(&st, user_id).await {
+            st.hub.wake(user_id, &w).await;
+        }
     }
     // Le canal n'a plus d'émetteur : on laisse partir les derniers événements (ex. « error auth »), puis on coupe.
     let abort = writer.abort_handle();
     if tokio::time::timeout(Duration::from_secs(2), writer).await.is_err() {
         abort.abort();
     }
+}
+
+/// Ce qui attend un compte, par expéditeur : « untel t'a écrit » (sans le contenu).
+async fn waiting(st: &AppState, user_id: i64) -> Vec<Value> {
+    let rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT u.username, u.display_name, COUNT(*) FROM pending_messages p JOIN users u ON u.id = p.sender_id
+         WHERE p.recipient_id = ? GROUP BY u.id ORDER BY MAX(p.id) LIMIT 20",
+    )
+    .bind(user_id)
+    .fetch_all(&st.db)
+    .await
+    .unwrap_or_default();
+    rows.into_iter().map(|(from, name, count)| json!({ "type": "wake", "from": from, "name": name, "count": count })).collect()
 }
 
 /// Connexion « veilleur » (téléphone, appli fermée) : ne reçoit que des réveils, n'envoie que des pings.
@@ -347,16 +471,8 @@ async fn handle_watch(
     st.hub.add_watcher(user_id, Watcher { id, tx: tx.clone(), token_hash: token_hash.clone(), stop: stop.clone() }).await;
     let _ = tx.try_send(json!({ "type": "ready", "watch": true }).to_string());
     // Rattrapage : ce qui attend déjà (arrivé pendant une coupure) est signalé tout de suite
-    let waiting: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT u.username, u.display_name, COUNT(*) FROM pending_messages p JOIN users u ON u.id = p.sender_id
-         WHERE p.recipient_id = ? GROUP BY u.id ORDER BY MAX(p.id) LIMIT 20",
-    )
-    .bind(user_id)
-    .fetch_all(&st.db)
-    .await
-    .unwrap_or_default();
-    for (from, name, count) in waiting {
-        let _ = tx.try_send(json!({ "type": "wake", "from": from, "name": name, "count": count }).to_string());
+    for w in waiting(&st, user_id).await {
+        let _ = tx.try_send(w.to_string());
     }
     drop(tx);
     let writer = tokio::spawn(async move {
@@ -424,6 +540,18 @@ async fn handle_message(st: &AppState, user_id: i64, username: &str, text: &str)
                 notify_contacts(st, user_id, &json!({ "type": "presence", "user": username, "status": status })).await;
             }
         }
+        "ack" => {
+            let mids: Vec<i64> = v["mids"].as_array().into_iter().flatten().filter_map(Value::as_i64).take(MAX_ACKS).collect();
+            // `recipient_id` : on ne peut confirmer que ses propres messages
+            let done = sqlx::query("DELETE FROM pending_messages WHERE recipient_id = ? AND id IN (SELECT value FROM json_each(?))")
+                .bind(user_id)
+                .bind(json!(mids).to_string())
+                .execute(&st.db)
+                .await;
+            if let Err(e) = done {
+                tracing::error!("accusés de réception : {e}");
+            }
+        }
         "send" => send_message(st, user_id, username, &v).await,
         _ => {
             st.hub.send_to(user_id, &json!({ "type": "error", "error": "unknown_type" })).await;
@@ -464,67 +592,97 @@ async fn send_message(st: &AppState, user_id: i64, username: &str, v: &Value) {
     }
 
     let sent_at = now();
-    let event = json!({ "type": "message", "from": username, "id": id, "payload": payload, "sent_at": sent_at });
-    let delivered = st.hub.send_to(recipient, &event).await;
-    // Éphémère et destinataire absent : inutile de le garder (il serait périmé à la livraison).
-    if !delivered && v["ephemeral"].as_bool() == Some(true) {
+    let mut event = json!({ "type": "message", "from": username, "id": id, "payload": payload, "sent_at": sent_at });
+    // Éphémère : livré tout de suite, ou oublié (il serait périmé plus tard). Jamais enregistré.
+    if v["ephemeral"].as_bool() == Some(true) {
+        if st.hub.send_to(recipient, &event).await {
+            st.hub.send_to(user_id, &json!({ "type": "sent", "id": id, "queued": false })).await;
+        }
         return;
     }
-    if !delivered {
-        // Quotas de la file d'attente : par expéditeur, et au total pour le destinataire
-        let mine: Result<(i64,), _> =
-            sqlx::query_as("SELECT COUNT(*) FROM pending_messages WHERE recipient_id = ? AND sender_id = ?")
-                .bind(recipient)
-                .bind(user_id)
-                .fetch_one(&st.db)
-                .await;
-        let all: Result<(i64, i64), _> =
-            sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)), 0) FROM pending_messages WHERE recipient_id = ?")
-                .bind(recipient)
-                .fetch_one(&st.db)
-                .await;
-        match (mine, all) {
-            (Ok((m,)), Ok((n, bytes)))
-                if m < MAX_PENDING_PER_SENDER
-                    && n < MAX_PENDING_PER_RECIPIENT
-                    && bytes + payload.len() as i64 <= MAX_PENDING_BYTES_PER_RECIPIENT => {}
-            (Ok(_), Ok(_)) => return send_error(st, user_id, &id, "quota").await,
-            _ => return send_error(st, user_id, &id, "server").await,
+    if st.hub.already_accepted(user_id, recipient, &id).await {
+        st.hub.send_to(user_id, &json!({ "type": "sent", "id": id, "queued": false })).await;
+        return;
+    }
+    // Ancienne appli connectée : elle ne confirmera rien, on lui envoie sans enregistrer
+    let mut queued = false;
+    if !(st.hub.is_legacy(recipient).await && st.hub.send_to(recipient, &event).await) {
+        let mid = match store(st, user_id, recipient, &id, payload, sent_at).await {
+            Ok(mid) => mid,
+            Err(error) => return send_error(st, user_id, &id, error).await,
+        };
+        event["mid"] = json!(mid);
+        let outcome = st.hub.send_stored(recipient, &event).await;
+        queued = !matches!(outcome, Live::Sent);
+        if matches!(outcome, Live::Absent) {
+            wake_for(st, user_id, username, recipient).await;
         }
-        let stored = sqlx::query(
-            "INSERT INTO pending_messages (recipient_id, sender_id, client_id, payload, sent_at) VALUES (?, ?, ?, ?, ?)",
-        )
+    }
+    st.hub.accepted(user_id, recipient, &id).await;
+    st.hub.send_to(user_id, &json!({ "type": "sent", "id": id, "queued": queued })).await;
+}
+
+/// Enregistre un message en attente (dans la limite des quotas) et rend son numéro. Ce numéro ne resservira
+/// jamais, même après effacement : un accusé en retard ne peut pas effacer un autre message. Il reste
+/// sous 2^53 (microsecondes), donc exact en JavaScript.
+async fn store(st: &AppState, sender: i64, recipient: i64, id: &str, payload: &str, sent_at: i64) -> Result<i64, &'static str> {
+    let fail = |e: sqlx::Error| {
+        tracing::error!("mise en attente d'un message : {e}");
+        "server"
+    };
+    let mut last = st.hub.last_mid.lock().await;
+    let (mine, all, bytes): (i64, i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(sender_id = ?), 0), COUNT(*), COALESCE(SUM(LENGTH(payload)), 0) FROM pending_messages WHERE recipient_id = ?",
+    )
+    .bind(sender)
+    .bind(recipient)
+    .fetch_one(&st.db)
+    .await
+    .map_err(fail)?;
+    if mine >= MAX_PENDING_PER_SENDER
+        || all >= MAX_PENDING_PER_RECIPIENT
+        || bytes + payload.len() as i64 > MAX_PENDING_BYTES_PER_RECIPIENT
+    {
+        return Err("quota");
+    }
+    let (max,): (i64,) =
+        sqlx::query_as("SELECT COALESCE(MAX(id), 0) FROM pending_messages").fetch_one(&st.db).await.map_err(fail)?;
+    let micros = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0);
+    let mid = micros.max(max + 1).max(*last + 1);
+    sqlx::query("INSERT INTO pending_messages (id, recipient_id, sender_id, client_id, payload, sent_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(mid)
         .bind(recipient)
-        .bind(user_id)
-        .bind(&id)
+        .bind(sender)
+        .bind(id)
         .bind(payload)
         .bind(sent_at)
         .execute(&st.db)
-        .await;
-        if let Err(e) = stored {
-            tracing::error!("mise en attente d'un message : {e}");
-            return send_error(st, user_id, &id, "server").await;
-        }
-        // Le destinataire n'a pas l'appli ouverte : on réveille son téléphone (qui, et combien ; pas quoi)
-        let w: Option<(String, i64)> = sqlx::query_as(
-            "SELECT u.display_name, (SELECT COUNT(*) FROM pending_messages WHERE recipient_id = ? AND sender_id = u.id)
-             FROM users u WHERE u.id = ?",
-        )
-        .bind(recipient)
-        .bind(user_id)
-        .fetch_optional(&st.db)
         .await
-        .unwrap_or(None);
-        let (name, count) = w.unwrap_or_else(|| (username.to_string(), 1));
-        st.hub.wake(recipient, &json!({ "type": "wake", "from": username, "name": name, "count": count })).await;
-    }
-    st.hub.send_to(user_id, &json!({ "type": "sent", "id": id, "queued": !delivered })).await;
+        .map_err(fail)?;
+    *last = mid;
+    Ok(mid)
 }
 
-/// Livre les messages reçus pendant l'absence, puis les efface du serveur.
-async fn flush_pending(st: &AppState, user_id: i64) {
-    // Par pages : la file n'est jamais chargée en entier, et chaque page n'est effacée qu'une fois
-    // entièrement passée à la connexion.
+/// Le destinataire n'a pas l'appli ouverte : on réveille son téléphone (qui, et combien ; pas quoi).
+async fn wake_for(st: &AppState, sender: i64, username: &str, recipient: i64) {
+    let w: Option<(String, i64)> = sqlx::query_as(
+        "SELECT u.display_name, (SELECT COUNT(*) FROM pending_messages WHERE recipient_id = ? AND sender_id = u.id)
+         FROM users u WHERE u.id = ?",
+    )
+    .bind(recipient)
+    .bind(sender)
+    .fetch_optional(&st.db)
+    .await
+    .unwrap_or(None);
+    let (name, count) = w.unwrap_or_else(|| (username.to_string(), 1));
+    st.hub.wake(recipient, &json!({ "type": "wake", "from": username, "name": name, "count": count })).await;
+}
+
+/// Livre les messages reçus pendant l'absence. Une appli qui confirme (`acks`) les fera effacer par ses
+/// accusés ; pour une ancienne, chaque page est effacée une fois entièrement passée à la connexion.
+async fn flush_pending(st: &AppState, user_id: i64, conn_id: u64, acks: bool) {
+    // Par pages : la file n'est jamais chargée en entier.
+    let mut live = false;
     let mut after = 0i64;
     loop {
         let rows: Vec<(i64, String, String, String, i64)> = match sqlx::query_as(
@@ -545,15 +703,33 @@ async fn flush_pending(st: &AppState, user_id: i64) {
             }
         };
         let full_page = rows.len() as i64 == FLUSH_PAGE;
-        let mut last_delivered = None;
+        let count = rows.len();
+        let (mut last_delivered, mut delivered) = (None, 0);
         for (id, from, client_id, payload, sent_at) in rows {
             let event = json!({
-                "type": "message", "from": from, "id": client_id, "payload": payload, "sent_at": sent_at, "queued": true,
+                "type": "message", "from": from, "id": client_id, "payload": payload, "sent_at": sent_at, "queued": true, "mid": id,
             });
             if !st.hub.send_to_wait(user_id, &event).await {
                 break;
             }
             last_delivered = Some(id);
+            delivered += 1;
+        }
+        if acks {
+            if delivered < count {
+                return; // connexion perdue : le reste attend toujours dans la base
+            }
+            after = last_delivered.unwrap_or(after);
+            if !full_page {
+                if live {
+                    return;
+                }
+                // Les nouveaux messages peuvent partir en direct ; un dernier passage ramasse ceux
+                // enregistrés juste avant cette ligne
+                live = true;
+                st.hub.set_live(user_id, conn_id).await;
+            }
+            continue;
         }
         let Some(last) = last_delivered else { return };
         let deleted = sqlx::query("DELETE FROM pending_messages WHERE recipient_id = ? AND id <= ?")

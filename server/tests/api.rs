@@ -16,8 +16,15 @@ const PASSWORD: &str = "motdepasse-solide";
 
 /// Lance un serveur neuf et renvoie son adresse (« 127.0.0.1:port »).
 async fn spawn_server() -> String {
+    spawn_server_with(papote_server::ws::PING_EVERY).await
+}
+
+/// Idem, avec un rythme de pings choisi.
+async fn spawn_server_with(ping_every: Duration) -> String {
     let db = connect_db("sqlite::memory:").await.unwrap();
-    let app = router(AppState::new(db));
+    let mut state = AppState::new(db);
+    state.ping_every = ping_every;
+    let app = router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -833,4 +840,148 @@ async fn veilleur_android() {
     // Déconnexion de tous les appareils : le veilleur est coupé aussi
     c.post(api("/api/logout_all")).bearer_auth(&bob).send().await.unwrap();
     assert_eq!(recv_type(&mut w, "error").await["error"], "auth");
+}
+
+// ---------- accusés de réception et connexions mortes ----------
+
+/// Connexion d'une appli qui confirme ce qu'elle reçoit.
+async fn ws_connect_ack(host: &str, token: &str) -> Ws {
+    let (mut ws, _) = connect_async(format!("ws://{host}/ws")).await.unwrap();
+    ws_send(&mut ws, json!({ "type": "auth", "token": token, "ack": true })).await;
+    recv_type(&mut ws, "ready").await;
+    ws
+}
+
+/// Tous les messages reçus jusqu'au prochain « pong » : prouve aussi qu'il n'y en a pas d'autre.
+async fn messages_until_pong(ws: &mut Ws) -> Vec<Value> {
+    ws_send(ws, json!({ "type": "ping" })).await;
+    let mut out = Vec::new();
+    loop {
+        let m = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap().unwrap().unwrap();
+        if let Message::Text(t) = m {
+            let v: Value = serde_json::from_str(t.as_str()).unwrap();
+            match v["type"].as_str().unwrap() {
+                "message" => out.push(v),
+                "pong" => return out,
+                _ => {}
+            }
+        }
+    }
+}
+
+fn ids(list: &[Value]) -> Vec<&str> {
+    list.iter().map(|m| m["id"].as_str().unwrap()).collect()
+}
+
+async fn friends(c: &Client, host: &str) -> (String, String) {
+    let (a, b) = (token_for(c, host, "alice").await, token_for(c, host, "bob").await);
+    c.post(format!("http://{host}/api/contacts")).bearer_auth(&a).json(&json!({ "username": "bob" })).send().await.unwrap();
+    let r = c.post(format!("http://{host}/api/contacts/alice/accept")).bearer_auth(&b).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    (a, b)
+}
+
+#[tokio::test]
+async fn message_garde_jusqu_a_l_accuse() {
+    let host = spawn_server().await;
+    let c = Client::new();
+    let (a, b) = friends(&c, &host).await;
+    let mut alice = ws_connect_ack(&host, &a).await;
+    let mut bob = ws_connect_ack(&host, &b).await;
+    messages_until_pong(&mut bob).await;
+    for id in ["m1", "m2"] {
+        ws_send(&mut alice, json!({ "type": "send", "to": "bob", "id": id, "payload": "x" })).await;
+        assert_eq!(recv_type(&mut alice, "sent").await["queued"], false);
+    }
+    let got = messages_until_pong(&mut bob).await;
+    assert_eq!(ids(&got), ["m1", "m2"]);
+    // Bob ne confirme que le premier ; Alice ne peut pas confirmer à sa place
+    ws_send(&mut bob, json!({ "type": "ack", "mids": [got[0]["mid"]] })).await;
+    messages_until_pong(&mut bob).await;
+    ws_send(&mut alice, json!({ "type": "ack", "mids": [got[1]["mid"]] })).await;
+    messages_until_pong(&mut alice).await;
+    // Reconnexion : seul le second revient, avec le même numéro
+    let mut bob = ws_connect_ack(&host, &b).await;
+    let again = messages_until_pong(&mut bob).await;
+    assert_eq!(ids(&again), ["m2"]);
+    assert_eq!(again[0]["mid"], got[1]["mid"]);
+    ws_send(&mut bob, json!({ "type": "ack", "mids": [again[0]["mid"]] })).await;
+    messages_until_pong(&mut bob).await;
+    let mut bob = ws_connect_ack(&host, &b).await;
+    assert!(messages_until_pong(&mut bob).await.is_empty());
+}
+
+#[tokio::test]
+async fn envoi_repete_transmis_une_seule_fois() {
+    let host = spawn_server().await;
+    let c = Client::new();
+    let (a, b) = friends(&c, &host).await;
+    let msg = json!({ "type": "send", "to": "bob", "id": "m1", "payload": "x" });
+    let mut alice = ws_connect_ack(&host, &a).await;
+    ws_send(&mut alice, msg.clone()).await;
+    recv_type(&mut alice, "sent").await;
+    // Alice n'a pas vu le « sent » (coupure) : elle renvoie le même après reconnexion
+    let mut alice = ws_connect_ack(&host, &a).await;
+    ws_send(&mut alice, msg).await;
+    assert_eq!(recv_type(&mut alice, "sent").await["id"], "m1");
+    let mut bob = ws_connect_ack(&host, &b).await;
+    assert_eq!(ids(&messages_until_pong(&mut bob).await), ["m1"]);
+}
+
+/// Un afflux pendant que Bob récupère une longue file : rien ne manque, rien ne change d'ordre.
+#[tokio::test]
+async fn reprise_pendant_un_afflux() {
+    let host = spawn_server().await;
+    let c = Client::new();
+    let (a, b) = friends(&c, &host).await;
+    let mut alice = ws_connect_ack(&host, &a).await;
+    let send = |n: usize| json!({ "type": "send", "to": "bob", "id": format!("m{n:03}"), "payload": "x" });
+    for n in 0..60 {
+        ws_send(&mut alice, send(n)).await;
+        tokio::time::sleep(Duration::from_millis(26)).await; // sous la limite de débit
+    }
+    let sender = tokio::spawn(async move {
+        for n in 60..120 {
+            ws_send(&mut alice, send(n)).await;
+            tokio::time::sleep(Duration::from_millis(26)).await;
+        }
+        alice
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut bob = ws_connect_ack(&host, &b).await;
+    let mut got: Vec<String> = Vec::new();
+    while got.last().map(String::as_str) != Some("m119") {
+        let id = recv_type(&mut bob, "message").await["id"].as_str().unwrap().to_string();
+        if !got.contains(&id) {
+            got.push(id);
+        }
+    }
+    sender.await.unwrap();
+    assert_eq!(got, (0..120).map(|n| format!("m{n:03}")).collect::<Vec<_>>());
+}
+
+/// Le téléphone de Bob perd le réseau sans prévenir : la connexion reste ouverte mais muette.
+#[tokio::test]
+async fn connexion_morte_rien_de_perdu() {
+    let host = spawn_server_with(Duration::from_millis(400)).await;
+    let c = Client::new();
+    let (a, b) = friends(&c, &host).await;
+    let mut alice = ws_connect_ack(&host, &a).await;
+    // jamais relue ensuite : elle ne répond donc pas aux pings
+    let _morte = ws_connect_ack(&host, &b).await;
+    let (mut veilleur, _) = connect_async(format!("ws://{host}/ws")).await.unwrap();
+    ws_send(&mut veilleur, json!({ "type": "auth", "token": b, "watch": true })).await;
+    recv_type(&mut veilleur, "ready").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    ws_send(&mut alice, json!({ "type": "send", "to": "bob", "id": "m1", "payload": "x" })).await;
+    recv_type(&mut alice, "sent").await;
+    // le serveur s'en aperçoit : Bob passe hors ligne, et son téléphone est réveillé
+    loop {
+        if recv_type(&mut alice, "presence").await["status"] == "offline" {
+            break;
+        }
+    }
+    assert_eq!(recv_type(&mut veilleur, "wake").await["from"], "alice");
+    let mut bob = ws_connect_ack(&host, &b).await;
+    assert_eq!(ids(&messages_until_pong(&mut bob).await), ["m1"]);
 }

@@ -1182,7 +1182,7 @@ function contactRow(c){
   const st = c.status === 'busy' ? ' <span class="cst">(Occupé)</span>' : c.status === 'away' ? ' <span class="cst">(Absent)</span>'
     : c.status === 'offline' && c.lastSeen ? ` <span class="cst">(${seenText(c.lastSeen)})</span>` : '';
   const extra = c.song ? `&nbsp;<span>♫</span> ${esc(c.song)}` : c.msg ? ' - ' + render(c.msg) : '';
-  return `<div class="contact ${c.status}${c.unread ? ' unread' : ''}${isMuted(c.id) ? ' muted' : ''}" data-id="${c.id}">${mascot(STATUS[c.status].c, 16)}
+  return `<div class="contact ${c.status}${c.unread ? ' unread' : ''}${isMuted(c.id) ? ' muted' : ''}" data-id="${esc(c.id)}">${mascot(STATUS[c.status].c, 16)}
     <span class="cname">${render(c.name)}</span>${st}<span class="cmsg">${extra}</span></div>`;
 }
 function renderContacts(){
@@ -1343,7 +1343,7 @@ function selectChat(id){
   setChatTitle(c.name + ' - Conversation');
   $('#chatTo').innerHTML = id === NOTES
     ? `📝 <b>Mes notes</b> <span class="dim">: seulement sur cet appareil, jamais envoyées</span>`
-    : `<button class="lockbtn" data-fp title="Conversation chiffrée de bout en bout : clique pour vérifier les empreintes">🔒</button> À : ${render(c.name)} <span class="dim">&lt;${c.id}@ploc&gt;</span> <span class="dim seen" id="chatSeen"></span>`;
+    : `<button class="lockbtn" data-fp title="Conversation chiffrée de bout en bout : clique pour vérifier les empreintes">🔒</button> À : ${render(c.name)} <span class="dim">&lt;${esc(c.id)}@ploc&gt;</span> <span class="dim seen" id="chatSeen"></span>`;
   renderChatSeen();
   if (id === NOTES) notesC.av = me.avatar;
   $('#themAvatar').innerHTML = id === NOTES ? avatarHTML(me.avatar) : avatar(c);
@@ -1402,7 +1402,7 @@ function updateTabNav(){
 }
 function renderTabList(){
   $('#tabList').innerHTML = tabs.map(id => { const c = byId(id);
-    return `<div data-pick="${id}" class="${id === current ? 'sel' : ''}${c.unread ? ' unread' : ''}">${mascot(STATUS[c.status].c, 14)}<span>${render(c.name)}</span></div>`; }).join('');
+    return `<div data-pick="${esc(id)}" class="${id === current ? 'sel' : ''}${c.unread ? ' unread' : ''}">${mascot(STATUS[c.status].c, 14)}<span>${render(c.name)}</span></div>`; }).join('');
 }
 /* Empreintes de sécurité : à comparer de vive voix (ou par téléphone) pour être sûr que personne ne
    s'est intercalé. Identiques des deux côtés = conversation sûre. */
@@ -2108,7 +2108,8 @@ function loadServer(){
   } catch { return DEFAULT_SERVER; }
 }
 const net = {
-  base: loadServer(), token: null, ws: null, wsWanted: false, retry: 0, seq: 0, pending: {}, lost: false,
+  base: loadServer(), token: null, ws: null, wsWanted: false, retry: 0, seq: 0, lost: false,
+  ready: false, lastRx: 0, probe: null,
   setServer(url){
     this.base = (url || '').trim().replace(/\/+$/, '') || DEFAULT_SERVER;
     if (this.base === RENAMED_SERVER) this.base = DEFAULT_SERVER;   // ancien nom du même serveur
@@ -2155,19 +2156,33 @@ const net = {
   connect(){
     this.wsWanted = true;
     const ws = new WebSocket(this.base.replace(/^http/, 'ws') + '/ws');
-    this.ws = ws;
-    ws.onopen = () => ws.send(JSON.stringify({type:'auth', token:this.token, status:me.status}));
-    ws.onmessage = e => { let v; try { v = JSON.parse(e.data); } catch { return; } onServerEvent(v); };
-    ws.onclose = () => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      if (!this.wsWanted) return;
-      setConn(false);
-      const wait = Math.min(30000, 1000 * 2 ** this.retry++);
-      setTimeout(() => { if (this.wsWanted && !this.ws) this.connect(); }, wait);
-    };
+    this.ws = ws; this.ready = false;
+    ws.onopen = () => ws.send(JSON.stringify({type:'auth', token:this.token, status:me.status, ack:true}));
+    // (une connexion abandonnée peut encore parler : on ne l'écoute plus)
+    ws.onmessage = e => { if (this.ws !== ws) return; this.lastRx = Date.now(); let v; try { v = JSON.parse(e.data); } catch { return; } onServerEvent(v); };
+    ws.onclose = () => { if (this.ws === ws) this.dropped(); };
   },
-  disconnect(){ this.wsWanted = false; const ws = this.ws; this.ws = null; if (ws) ws.close(); },
+  /* Connexion perdue : nouvelle tentative, de plus en plus espacée */
+  dropped(){
+    this.ws = null; this.ready = false;
+    if (!this.wsWanted) return;
+    setConn(false);
+    const wait = Math.min(30000, 1000 * 2 ** this.retry++);
+    setTimeout(() => { if (this.wsWanted && !this.ws) this.connect(); }, wait);
+  },
+  /* La connexion répond-elle encore ? Un réseau qui disparaît ne prévient pas : sans réponse au ping,
+     on abandonne cette connexion et on en ouvre une autre. */
+  check(){
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN || this.probe) return;
+    const t = Date.now();
+    this.wsSend({type:'ping'});
+    this.probe = setTimeout(() => {
+      this.probe = null;
+      if (this.ws === ws && this.lastRx < t){ this.dropped(); ws.close(); }
+    }, 10000);
+  },
+  disconnect(){ this.wsWanted = false; const ws = this.ws; this.ws = null; this.ready = false; if (ws) ws.close(); },
   wsSend(obj){
     if (this.ws && this.ws.readyState === WebSocket.OPEN){ this.ws.send(JSON.stringify(obj)); return true; }
     return false;
@@ -2183,7 +2198,7 @@ const net = {
       if (!typing) add(to, {kind:'sys', cls:'info', text:"Message non envoyé : le chiffrement n'est disponible que dans l'appli Ploc."});
       return;
     }
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN){
+    if (!this.ready || !this.ws || this.ws.readyState !== WebSocket.OPEN){
       if (!typing) add(to, {kind:'sys', cls:'info', text:"Pas de connexion au serveur : ce message n'a pas été envoyé."});
       return;
     }
@@ -2197,8 +2212,23 @@ const net = {
     const id = this.newId();
     const f = {type:'send', to, id, payload:JSON.stringify({v:2, ...env})};
     if (opts.ephemeral) f.ephemeral = true;
-    if (!this.wsSend(f)) throw new Error('connexion au serveur perdue.');
-    if (opts.track) this.pending[id] = to;
+    else this.outbox.set(id, {f, track:!!opts.track});
+    if (!this.ready || !this.wsSend(f)){ this.outbox.delete(id); throw new Error('connexion au serveur perdue.'); }
+  },
+  /* Envoyés, pas encore confirmés par le serveur (« sent »). Après une coupure, on les renvoie tels quels,
+     dans l'ordre et avant tout nouveau message ; le serveur reconnaît ceux qu'il avait déjà acceptés. */
+  outbox: new Map(),
+  resend(){
+    const ws = this.ws, list = [...this.outbox.values()];
+    if (!list.length) return;
+    this.chain = this.chain.then(async () => {
+      for (const {f} of list){
+        if (this.ws !== ws) return;          // recoupé : la prochaine connexion s'en chargera
+        if (!this.outbox.has(f.id)) continue;
+        this.wsSend(f);
+        await new Promise(ok => setTimeout(ok, 50));   // sous la limite de débit du serveur
+      }
+    });
   },
   async sendSecure(to, p, typing){
     if (!(await e2e('has_session', {peer:to}))){
@@ -2217,8 +2247,35 @@ const net = {
   },
   /* Réception : une seule file, dans l'ordre d'arrivée */
   inChain: Promise.resolve(),
-  receive(v){ this.inChain = this.inChain.then(() => receiveSecure(v)).catch(err => console.warn('réception', err)); }
+  receive(v){
+    this.inChain = this.inChain.then(async () => {
+      // Déjà traité, mais notre accusé s'était perdu : on confirme de nouveau, sans le relire
+      if (v.mid && seenMids().includes(v.mid)) return this.ack(v.mid);
+      let keep = false;
+      try { keep = await receiveSecure(v) === KEEP; }
+      catch (err) { console.warn('réception', err); }
+      if (v.mid && !keep){ rememberMid(v.mid); this.ack(v.mid); }
+    });
+  },
+  /* Accusés de réception, groupés : le serveur efface alors ces messages */
+  acks: [], ackTimer: null,
+  ack(mid){
+    this.acks.push(mid);
+    if (!this.ackTimer) this.ackTimer = setTimeout(() => {
+      this.ackTimer = null;
+      const mids = this.acks.splice(0);
+      for (let i = 0; i < mids.length; i += 500) this.wsSend({type:'ack', mids:mids.slice(i, i + 500)});
+    }, 200);
+  }
 };
+
+setInterval(() => net.check(), 30000);
+window.addEventListener('online', () => net.check());
+/* Derniers messages traités (leur numéro seulement), gardés entre deux lancements de l'appli */
+const KEEP = Symbol('à garder sur le serveur');
+const midsKey = () => 'papote.mids.' + me.username;
+function seenMids(){ try { const l = JSON.parse(localStorage.getItem(midsKey())); return Array.isArray(l) ? l : []; } catch { return []; } }
+function rememberMid(mid){ try { localStorage.setItem(midsKey(), JSON.stringify([...seenMids(), mid].slice(-1000))); } catch {} }
 
 /* ---- Tuto : une vraie fenêtre à part (sans aucun droit dans l'appli), ouverte d'office la première fois ---- */
 function openTuto(){
@@ -2305,6 +2362,7 @@ async function e2eLogin(){
     toast("⚠️ Tu utilises Ploc dans un navigateur : le chiffrement de bout en bout n'est disponible que dans l'appli. Tu peux lire ta liste de contacts, pas envoyer de messages.", null);
     return;
   }
+  me.fingerprint = null;
   try {
     const r = await e2e('open', {username:me.username});
     me.fingerprint = r.fingerprint;
@@ -2375,7 +2433,7 @@ async function receiveSecure(v){
   let env; try { env = JSON.parse(v.payload); } catch {}
   // Rien en clair : un message non chiffré pourrait avoir été fabriqué par n'importe qui en chemin
   if (!env || env.v !== 2 || !['w', 'm', 'r'].includes(env.t)) return;
-  if (!e2eAvailable()) return;
+  if (!e2eAvailable() || !me.fingerprint) return KEEP;   // impossible à lire ici : il attendra l'appli
   if (env.t === 'r'){
     // Demande de réinitialisation : suivie seulement si elle est signée par la clé approuvée de ce
     // contact, pour nous, récente et jamais vue (sinon : peut-être une nouvelle clé, on vérifie)
@@ -2399,7 +2457,11 @@ async function receiveSecure(v){
   }
   let r;
   try { r = await e2e('receive', {peer:v.from, t:env.t, data:String(env.d || '')}); }
-  catch (err) { console.warn('message refusé', err); return; }
+  catch (err) {
+    console.warn('message refusé', err);
+    // base de clés inaccessible : panne d'ici, pas un mauvais message
+    return /base de données locale|non initialisé|indisponible/.test(String(err && err.message || err)) ? KEEP : undefined;
+  }
   if (r.kind === 'key_changed') return keyChangePrompt(v.from);
   if (r.kind === 'joined') return;
   if (r.kind === 'unknown_session') return askResync(v.from, 'session inconnue de cet appareil', r.group || null);
@@ -2466,6 +2528,10 @@ function refreshContactAv(c){
 
 /* Contacts et invitations, tels que le serveur les connaît */
 const invites = {incoming:[], outgoing:[]};
+/* Le serveur n'est pas digne de confiance (c'est tout l'intérêt du chiffrement de bout en bout) : un
+   identifiant qui n'a pas la forme attendue est ignoré, il ne doit jamais devenir du HTML. */
+const validId = u => typeof u === 'string' && /^[a-z0-9_.]{3,20}$/.test(u);
+const validUsers = list => (Array.isArray(list) ? list : []).filter(u => u && validId(u.username));
 function toContact(u, old){
   return {
     id: u.username, name: u.display_name || u.username, msg: u.personal_message || '',
@@ -2488,10 +2554,10 @@ async function refreshContacts(){
   try { data = await net.api('GET', '/api/contacts'); } catch (e) { toast(esc(e.message), null); return; }
   const old = Object.fromEntries(contacts.map(c => [c.id, c]));
   contacts.length = 0;
-  data.contacts.forEach(u => contacts.push(toContact(u, old[u.username])));
+  validUsers(data.contacts).forEach(u => contacts.push(toContact(u, old[u.username])));
   contacts.forEach(c => applyAv(c, c.id, c.avDesc, () => refreshContactAv(c)));
-  invites.incoming = data.incoming; invites.outgoing = data.outgoing;
-  blockedOthers = (data.blocked || []).filter(u => !byId(u));
+  invites.incoming = validUsers(data.incoming); invites.outgoing = validUsers(data.outgoing);
+  blockedOthers = (data.blocked || []).filter(u => validId(u) && !byId(u));
   // pas de conversation ouverte avec un compte bloqué
   tabs = tabs.filter(id => byId(id) && !isBlocked(id));
   if (current && !byId(current)) current = null;
@@ -2501,7 +2567,7 @@ async function refreshContacts(){
 /* Tout ce que le serveur pousse en temps réel */
 function onServerEvent(v){
   switch (v.type){
-    case 'ready': net.retry = 0; setConn(true); break;
+    case 'ready': net.retry = 0; net.ready = true; setConn(true); net.resend(); break;
     case 'error': if (v.error === 'auth'){ forgetSession(); forceLogout('Ta session a expiré, reconnecte-toi.'); } break;
     case 'replaced': forceLogout("Tu t'es connecté depuis un autre endroit : cette fenêtre a été déconnectée."); break;
     case 'presence': {
@@ -2534,9 +2600,9 @@ function onServerEvent(v){
     }
     case 'message': net.receive(v); break;
     case 'keypackages_low': if (e2eAvailable()) e2eReplenish(false).catch(() => {}); break;
-    case 'sent': delete net.pending[v.id]; break;
+    case 'sent': net.outbox.delete(v.id); break;
     case 'send_error': {
-      const to = net.pending[v.id]; delete net.pending[v.id];
+      const o = net.outbox.get(v.id), to = o && o.track && o.f.to; net.outbox.delete(v.id);
       if (to) add(to, {kind:'sys', cls:'info', text: v.error === 'not_contact'
         ? "Message non remis : vous n'êtes pas (ou plus) en contact."
         : v.error === 'too_large' ? 'Message non remis : il est trop long.'
@@ -2671,6 +2737,7 @@ if (IS_MOBILE) document.addEventListener('visibilitychange', () => {
   clearTimeout(bgTimer);
   if (document.hidden){ bgTimer = setTimeout(() => { if (loggedIn && document.hidden) net.disconnect(); }, 20000); }
   else if (loggedIn && !net.ws){ net.retry = 0; net.connect(); }
+  else net.check();
 });
 /* Android : notifications appli fermée (service veilleur), ou mode Économie (rien quand Ploc est fermé) */
 function setBgNotif(on){
@@ -2684,7 +2751,7 @@ function resetToLogin(){
   loggedIn = false;
   if (IS_MOBILE) native('watch_clear');
   if (e2eAvailable()) e2e('close').catch(() => {});
-  net.disconnect(); net.token = null; net.lost = false; net.pending = {};
+  net.disconnect(); net.token = null; net.lost = false; net.outbox.clear(); net.acks = []; me.fingerprint = null;
   contacts.length = 0; invites.incoming = []; invites.outgoing = [];
   net.clearAvatars(); notesLoaded = false;
   Object.keys(convs).forEach(k => delete convs[k]);
@@ -2918,7 +2985,7 @@ $('#acDelete').onclick = () => askConfirm('Supprimer définitivement mon compte'
   if (e2eAvailable()) await e2e('wipe', {username:gone}).catch(() => {});   // ses clés quittent aussi cet appareil
   forgetSession();
   if (auth.user === gone){ delete auth.user; saveAuth(); }
-  try { localStorage.removeItem(MYAV_KEY); } catch {}
+  try { localStorage.removeItem(MYAV_KEY); localStorage.removeItem('papote.mids.' + gone); } catch {}
   hideWin(wAccount); resetToLogin(); lgError(''); lgUser.value = '';
   toast(`Le compte <b>${esc(gone)}</b> a été supprimé. Bye bye ;)`, null);
 });
