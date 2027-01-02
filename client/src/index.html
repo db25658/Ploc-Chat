@@ -2308,9 +2308,16 @@ const net = {
 };
 
 setInterval(() => net.check(), 30000);
+/* Le système signale la coupure et le retour du réseau (sur Android : permission ACCESS_NETWORK_STATE).
+   Coupure : connexion abandonnée tout de suite, sans attendre que le ping échoue.
+   Retour : reconnexion immédiate, sans attendre la prochaine tentative (jusqu'à 30 s). */
+window.addEventListener('offline', () => { const ws = net.ws; if (ws){ net.dropped(); ws.close(); } });
 window.addEventListener('online', () => {
-  // réseau revenu : on n'attend pas la prochaine tentative (jusqu'à 30 s)
-  if (net.wsWanted && !net.ws){ net.retry = 0; net.connect(); } else net.check();
+  const ws = net.ws;
+  if (!net.wsWanted) return;
+  if (ws && ws.readyState === WebSocket.OPEN) return net.check();
+  net.ws = null; if (ws) ws.close();   // tentative lancée sans réseau : elle peut rester bloquée
+  net.retry = 0; net.connect();
 });
 /* Derniers messages traités (leur numéro seulement), gardés entre deux lancements de l'appli */
 const KEEP = Symbol('à garder sur le serveur');
