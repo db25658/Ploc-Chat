@@ -333,14 +333,6 @@ fn desktop_run() {
                     if url.as_str() != "about:blank" {
                         return NewWindowResponse::Deny;
                     }
-                    // Une seule fenêtre de conversation à la fois : l'interface a déjà repris le contenu d'une
-                    // éventuelle ancienne, il n'en reste que le cadre. (Hors de ce rappel : il bloque WebView2.)
-                    let old: Vec<_> = handle.webview_windows().into_iter().filter(|(l, _)| l.starts_with("chat-")).map(|(_, w)| w).collect();
-                    tauri::async_runtime::spawn(async move {
-                        for w in old {
-                            let _ = w.destroy();
-                        }
-                    });
                     let n = CHAT_WINDOWS.fetch_add(1, Ordering::Relaxed);
                     let built = WebviewWindowBuilder::new(
                         &handle,

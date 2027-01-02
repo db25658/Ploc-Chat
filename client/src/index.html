@@ -1267,6 +1267,8 @@ function focusWin(w){
 }
 function showWin(w){
   if (w === wChat && nativeSplit()){
+    // l'ancienne fenêtre n'est pas encore détruite : on ouvrira la nouvelle juste après
+    if (popClosing){ popWanted = true; return; }
     if (!ensureChatPopup()) return;
     w.hidden = false;
     if (current){ renderLog(); updateStatus(); }
@@ -2022,6 +2024,22 @@ document.querySelectorAll('.menu').forEach(menu => menu.addEventListener('click'
    d'événements suivent, tout reste piloté par ce script. Si l'ouverture échoue, on revient aux fenêtres
    dessinées dans la fenêtre principale. */
 let popupsOk = true;
+/* Jamais deux opérations en même temps : sous Windows, ouvrir une fenêtre pendant que l'ancienne est
+   détruite fige l'appli. popClosing : destruction en cours ; popWanted : ouverture demandée entre-temps. */
+let popClosing = null, popWanted = false;
+function destroyPopup(pop){
+  // Page fermée par pop.close() : sous Windows, le cadre resterait à l'écran, tout blanc. L'appli détruit
+  // donc la fenêtre entière ; dans un simple navigateur, pop.close() suffit.
+  const sure = native('close_chat_windows');
+  if (!sure){ if (pop && !pop.closed) pop.close(); return; }
+  const wait = ms => new Promise(ok => setTimeout(ok, ms));
+  const mine = popClosing = Promise.race([sure.catch(() => {}), wait(2000)]).then(() => wait(50)).then(() => {
+    if (popClosing !== mine) return;
+    popClosing = null;
+    const again = popWanted; popWanted = false;
+    if (again && loggedIn && current && !chatPop && nativeSplit()) showWin(wChat);
+  });
+}
 const nativeSplit = () => document.documentElement.dataset.shell === 'native' && layout === 'split' && popupsOk;
 function syncPopRoot(){
   const d = popDoc(); if (!d) return;
@@ -2068,7 +2086,7 @@ function ensureChatPopup(){
   }, 250);
   return true;
 }
-window.__papoteCloseChat = () => { try { if (chatPop) reclaimChat(true); } finally { native('close_chat_windows'); } };
+window.__papoteCloseChat = () => { if (chatPop) reclaimChat(true); else if (!popClosing) destroyPopup(null); };
 /* Ramène la conversation dans la fenêtre principale ; closing = l'utilisateur a fermé la fenêtre */
 function reclaimChat(closing){
   const pop = chatPop; chatPop = null;
@@ -2079,10 +2097,7 @@ function reclaimChat(closing){
   if (!probe.ok) setupWin(wChat);   // fenêtre détruite avant qu'on la récupère : on rebranche sa barre de titre
   wChat.hidden = true;
   if (closing){ tabs = []; current = null; $('#emoPanel').hidden = true; renderTabs(); renderContacts(); renderTasks(); }
-  if (pop && !pop.closed) pop.close();
-  // pop.close() ne ferme que la page : sous Windows, le cadre resterait à l'écran, tout blanc. On le fait
-  // détruire, sauf si une nouvelle conversation vient d'être détachée (l'appli retire alors l'ancien cadre).
-  setTimeout(() => { if (!chatPop) native('close_chat_windows'); }, 150);
+  destroyPopup(pop);
 }
 
 /* Préférences d'affichage, gardées sur cet appareil : thème et « bureau rétro » */
