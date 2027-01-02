@@ -184,8 +184,6 @@ class PlocWatchService : Service() {
           }
         }
       }
-      // fermé par le serveur (mise à jour…) : sans cette réponse, OkHttp n'appelle jamais onClosed
-      override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = main.post { reconnectLater(webSocket) }.let {}
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = main.post { reconnectLater(webSocket) }.let {}
     })
