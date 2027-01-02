@@ -1,7 +1,17 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions de la fenêtre principale (le strict minimum pour l'instant)",
+  "description": "Permissions de la fenêtre principale, la seule à pouvoir appeler les commandes de l'appli",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-main-size",
+    "allow-flash",
+    "allow-close-chat-windows",
+    "allow-e2e",
+    "allow-update-check",
+    "allow-update-install",
+    "allow-watch-set",
+    "allow-watch-clear"
+  ]
 }
