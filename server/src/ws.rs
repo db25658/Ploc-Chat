@@ -398,8 +398,9 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
     let mut alive = tokio::time::Instant::now();
     loop {
         tokio::select! {
-            // plus aucun signe de vie (ni message, ni réponse aux pings) : connexion morte
-            _ = tokio::time::sleep_until(alive + silence) => break,
+            // Dans l'ordre, jamais au hasard : une session révoquée ne fait plus passer aucun message,
+            // même arrivé au même instant que l'ordre d'arrêt.
+            biased;
             _ = stop.notified() => break,
             _ = revalidate.tick() => {
                 if !matches!(auth::session_by_hash(&st.db, &token_hash).await, Ok(Some(id)) if id == user_id) {
@@ -423,6 +424,8 @@ async fn handle_socket(socket: WebSocket, st: AppState) {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 Some(Ok(_)) => {}
             } },
+            // plus aucun signe de vie (ni message, ni réponse aux pings) : connexion morte
+            _ = tokio::time::sleep_until(alive + silence) => break,
         }
     }
 
@@ -488,6 +491,7 @@ async fn handle_watch(
     let (mut frames, mut window) = (0u32, tokio::time::Instant::now());
     loop {
         tokio::select! {
+            biased; // l'arrêt d'abord, comme pour une connexion normale
             _ = stop.notified() => break,
             _ = revalidate.tick() => {
                 if !matches!(auth::session_by_hash(&st.db, &token_hash).await, Ok(Some(i)) if i == user_id) {
