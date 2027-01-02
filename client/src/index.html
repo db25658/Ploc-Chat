@@ -2080,6 +2080,9 @@ function reclaimChat(closing){
   wChat.hidden = true;
   if (closing){ tabs = []; current = null; $('#emoPanel').hidden = true; renderTabs(); renderContacts(); renderTasks(); }
   if (pop && !pop.closed) pop.close();
+  // pop.close() ne ferme que la page : sous Windows, le cadre resterait à l'écran, tout blanc. On le fait
+  // détruire, sauf si une nouvelle conversation vient d'être détachée (l'appli retire alors l'ancien cadre).
+  setTimeout(() => { if (!chatPop) native('close_chat_windows'); }, 150);
 }
 
 /* Préférences d'affichage, gardées sur cet appareil : thème et « bureau rétro » */
@@ -2299,11 +2302,12 @@ const net = {
   acks: [], ackTimer: null,
   ack(mid){
     this.acks.push(mid);
-    if (!this.ackTimer) this.ackTimer = setTimeout(() => {
-      this.ackTimer = null;
-      const mids = this.acks.splice(0);
-      for (let i = 0; i < mids.length; i += 500) this.wsSend({type:'ack', mids:mids.slice(i, i + 500)});
-    }, 200);
+    if (!this.ackTimer) this.ackTimer = setTimeout(() => this.flushAcks(), 200);
+  },
+  flushAcks(){
+    clearTimeout(this.ackTimer); this.ackTimer = null;
+    const mids = this.acks.splice(0);
+    for (let i = 0; i < mids.length; i += 500) this.wsSend({type:'ack', mids:mids.slice(i, i + 500)});
   }
 };
 
@@ -2675,7 +2679,11 @@ function onServerEvent(v){
       if (current === c.id){ setChatTitle(c.name + ' - Conversation'); renderTasks(); }
       break;
     }
-    case 'message': net.receive(v); break;
+    case 'message':
+      // Téléphone, Ploc plus à l'écran mais encore connecté : on ne lit pas le message, on laisse la main au
+      // veilleur. Le serveur le garde (pas d'accusé) et prévient le veilleur, qui affiche la notification.
+      if (IS_MOBILE && document.hidden && v.mid){ net.flushAcks(); net.disconnect(); break; }
+      net.receive(v); break;
     case 'keypackages_low': if (e2eAvailable()) e2eReplenish(false).catch(() => {}); break;
     case 'sent': net.outbox.delete(v.id); break;
     case 'send_error': {

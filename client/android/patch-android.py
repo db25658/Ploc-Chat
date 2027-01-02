@@ -35,7 +35,7 @@ perms = """
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 """
 comps = """
-        <service android:name=".PlocWatchService" android:exported="false"
+        <service android:name=".PlocWatchService" android:exported="false" android:process=":veille"
             android:foregroundServiceType="remoteMessaging" />
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>
